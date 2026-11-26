@@ -1,0 +1,34 @@
+# Codex Plugin for Antigravity
+
+This plugin integrates the local `codex app-server` and a shared broker into Antigravity so you can run read-only Codex reviews or delegate tasks to Codex.
+
+## Runtime Entrypoint
+
+Always invoke Codex through the bundled companion CLI instead of hand-rolling raw `codex exec` calls or custom broker IPC:
+
+```bash
+# macOS / Linux
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs <subcommand> ...
+
+# Windows (PowerShell)
+node "$env:USERPROFILE\.gemini\config\plugins\codex-plugin-agy\scripts\codex-companion.mjs" <subcommand> ...
+```
+
+Use the bundled skills and subagent (`codex-setup`, `codex-review`, `codex-adversarial-review`, `codex-rescue`, `codex-jobs`, `gpt-5-4-prompting`, and the `codex-rescue` subagent) according to the user's request.
+
+## Codex Result Handling
+
+When the companion helper returns Codex output:
+
+- Preserve the helper's verdict, summary, findings, and next steps structure.
+- For review output, present findings first and keep them ordered by severity.
+- Use the file paths and line numbers exactly as the helper reports them.
+- Preserve evidence boundaries. If Codex marked something as an inference, uncertainty, or follow-up question, keep that distinction.
+- Preserve output sections when the prompt asked for them, such as observed facts, inferences, open questions, touched files, or next steps.
+- If there are no findings, say that explicitly and keep the residual-risk note brief.
+- If Codex made edits, say so explicitly and list the touched files when the helper provides them.
+- For `codex-rescue`, do not turn a failed or incomplete Codex run into a main-agent implementation attempt. Report the failure and stop.
+- For `codex-rescue`, if Codex was never successfully invoked, do not generate a substitute answer at all.
+- CRITICAL: After presenting review findings, STOP. Do not make any code changes. Do not fix any issues. You MUST explicitly ask the user which issues, if any, they want fixed before touching a single file. Auto-applying fixes from a review is strictly forbidden, even if the fix is obvious.
+- If the helper reports malformed output or a failed Codex run, include the most actionable stderr lines and stop there instead of guessing.
+- If the helper reports that setup or authentication is required, direct the user to run `codex-setup` or `codex login` and do not improvise alternate auth flows.

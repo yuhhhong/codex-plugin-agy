@@ -1,0 +1,18 @@
+{
+  "name": "codex-plugin-agy",
+  "displayName": "Codex Plugin Agy",
+  "version": "1.0.0",
+  "description": "Use your local Codex CLI from Antigravity to run code reviews, adversarial reviews, and delegated tasks through a shared app-server broker.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "yuhhhong (ported from OpenAI codex-plugin-cc)",
+    "url": "https://github.com/yuhhhong"
+  },
+  "homepage": "https://github.com/yuhhhong/codex-plugin-agy",
+  "repository": "https://github.com/yuhhhong/codex-plugin-agy",
+  "suggestedPrompts": [
+    "Check whether my local Codex CLI and auth are ready",
+    "Run a Codex review on my current working tree changes",
+    "Run an adversarial Codex review challenging the current design and failure modes"
+  ]
+}
