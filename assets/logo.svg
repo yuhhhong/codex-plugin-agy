@@ -1,12 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
-    <linearGradient id="codexAccent" x1="24" y1="24" x2="104" y2="104" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="100%" stop-color="#10B981"/>
+    <linearGradient id="plate" x1="16" y1="6" x2="112" y2="122" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#202C30"/>
+      <stop offset="1" stop-color="#0C1418"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="24" y1="91" x2="102" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#23B99F"/>
+      <stop offset="1" stop-color="#82F0CD"/>
+    </linearGradient>
+    <linearGradient id="core" x1="47" y1="55" x2="108" y2="105" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9AF7D7"/>
+      <stop offset="1" stop-color="#27BFA4"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="54" y1="61" x2="98" y2="99" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#23483F"/>
+      <stop offset="1" stop-color="#102923"/>
     </linearGradient>
   </defs>
-  <rect x="14" y="14" width="100" height="100" rx="24" fill="#18181B" stroke="#3F3F46" stroke-width="3"/>
-  <path d="M64 28 L95 46 V82 L64 100 L33 82 V46 Z" stroke="url(#codexAccent)" stroke-width="4" stroke-linejoin="round" opacity="0.9"/>
-  <path d="M47 54 L61 64 L47 74" stroke="#F4F4F5" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M66 74 H82" stroke="#34D399" stroke-width="5.5" stroke-linecap="round"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#plate)" stroke="#415157" stroke-width="2"/>
+  <ellipse cx="64" cy="62" rx="49" ry="26" transform="rotate(-34 64 62)" stroke="url(#orbit)" stroke-width="6.5"/>
+  <circle cx="86" cy="27" r="6.5" fill="#D4FFEF" stroke="#182428" stroke-width="4"/>
+  <rect x="41.5" y="50.5" width="71" height="58" rx="20.5" fill="#101A1E"/>
+  <rect x="45" y="54" width="64" height="51" rx="17" fill="url(#core)"/>
+  <rect x="51" y="60" width="52" height="39" rx="11" fill="url(#screen)"/>
+  <path d="M62 70L73 80L62 90M83 90H94" stroke="#F3FFF9" stroke-width="6" stroke-linecap="square" stroke-linejoin="miter"/>
 </svg>

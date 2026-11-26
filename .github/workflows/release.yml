@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify version and extract changelog
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from "node:fs";
+
+          const tag = process.env.GITHUB_REF_NAME ?? "";
+          const match = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(tag);
+          if (!match) {
+            throw new Error(`Tag 格式不合法，必须为 vX.Y.Z: ${tag}`);
+          }
+
+          const version = match[1];
+          const pluginVersion = JSON.parse(fs.readFileSync("plugin.json", "utf8")).version;
+          const packageVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+          if (pluginVersion !== version || packageVersion !== version) {
+            throw new Error(`版本号不一致: tag=${version}, plugin.json=${pluginVersion}, package.json=${packageVersion}`);
+          }
+
+          const lines = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n").split("\n");
+          const headerPrefix = `## [${version}]`;
+          const startIndex = lines.findIndex((line) => line === headerPrefix || line.startsWith(`${headerPrefix} `));
+          if (startIndex === -1) {
+            throw new Error(`CHANGELOG.md 中未找到版本章节: ${headerPrefix}`);
+          }
+
+          let endIndex = lines.length;
+          for (let i = startIndex + 1; i < lines.length; i += 1) {
+            if (lines[i].startsWith("## ")) {
+              endIndex = i;
+              break;
+            }
+          }
+
+          const body = lines.slice(startIndex + 1, endIndex).join("\n").trim();
+          if (!body) {
+            throw new Error(`CHANGELOG.md 中版本 ${version} 的更新内容为空`);
+          }
+
+          fs.writeFileSync("release-notes.md", `${body}\n`, "utf8");
+          EOF
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" == *-* ]]; then
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md --prerelease
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
+          fi
