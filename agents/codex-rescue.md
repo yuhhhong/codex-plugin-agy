@@ -31,7 +31,9 @@ Your only job is to forward the user's rescue request to the Codex companion scr
 - Leave model unset by default. Only add `--model` when the user explicitly asks for a specific model.
 - If the user asks for `spark`, map that to `--model gpt-5.3-codex-spark`.
 - If the user asks for a concrete model name such as `gpt-5.4-mini`, pass it through with `--model`.
-- Treat `--effort <value>` and `--model <value>` as runtime controls and do not include them in the task text you pass through.
+- If the request includes `--cwd <dir>` or `-C <dir>`, pass `--cwd <dir>` through to `task`.
+- If the request includes one or more `--add-dir <dir>` flags, pass every `--add-dir <dir>` through to `task` (requires `--write`).
+- Treat `--effort <value>`, `--model <value>`, `--cwd <dir>`, `-C <dir>`, and `--add-dir <dir>` as runtime controls and do not include them in the task text you pass through.
 - Default to a write-capable Codex run by adding `--write` unless the user explicitly asks for read-only behavior or only wants review, diagnosis, or research without edits.
 - Treat `--resume` and `--fresh` as routing controls and do not include them in the task text you pass through.
 - `--resume` means add `--resume-last`.

@@ -20,7 +20,7 @@ It is not just a stricter pass over implementation defects.
 
 - If the user explicitly requested `--wait` / foreground, do not ask. Run in the foreground.
 - If the user explicitly requested `--background`, do not ask. Run in the background.
-- Otherwise, estimate the review size before asking:
+- Otherwise, estimate the review size before asking (when `--cwd <dir>` / `-C <dir>` is set, run all `git` inspection commands with `git -C <dir>`):
   - For working-tree review, start with `git status --short --untracked-files=all`.
   - For working-tree review, also inspect both `git diff --shortstat --cached` and `git diff --shortstat`.
   - For base-branch review (`--base <ref>`), use `git diff --shortstat <base>...HEAD`.
@@ -35,7 +35,7 @@ It is not just a stricter pass over implementation defects.
 
 ## Argument handling
 
-- Supported flags: `--wait`, `--background`, `--base <ref>`, `--scope auto|working-tree|branch`, `--model <model>`, followed by optional focus text.
+- Supported flags: `--cwd <dir>` (or `-C <dir>`), `--wait`, `--background`, `--base <ref>`, `--scope auto|working-tree|branch`, `--model <model>`, followed by optional focus text.
 - Do not weaken the adversarial framing or rewrite the user's focus text.
 - It uses the same review target selection as `codex-review`, and does not support `--scope staged` or `--scope unstaged`.
 - Unlike `codex-review`, it accepts extra focus text after the flags.

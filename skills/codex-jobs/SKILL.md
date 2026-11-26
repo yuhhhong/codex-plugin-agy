@@ -12,9 +12,10 @@ Companion script: `~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-compa
 ## `status`
 
 ```bash
-node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs status [job-id] [--wait] [--timeout-ms <ms>] [--all]
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs status [job-id] [--cwd <dir>] [--wait] [--timeout-ms <ms>] [--all]
 ```
 
+- Pass `--cwd <dir>` (or `-C <dir>`) when listing jobs for another repository or Git worktree. Explicit `<job-id>` lookups also locate jobs across tracked workspaces if not found in the current workspace.
 - If no `job-id` was passed:
   - Render the command output as a single compact Markdown table for active and recent runs.
   - Do not include progress blocks or extra prose outside the table.
@@ -26,9 +27,10 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs statu
 ## `result`
 
 ```bash
-node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs result [job-id]
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs result [job-id] [--cwd <dir>]
 ```
 
+- Pass `--cwd <dir>` (or `-C <dir>`) when fetching the latest finished job for another repository or worktree without specifying a `job-id`. Explicit `<job-id>` lookups also locate jobs across tracked workspaces.
 - Present the full command output to the user. Do not summarize or condense it.
 - Preserve all details including:
   - Job ID and status
@@ -41,16 +43,16 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs resul
 ## `cancel`
 
 ```bash
-node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs cancel [job-id]
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs cancel [job-id] [--cwd <dir>]
 ```
 
 - Interrupts the active Codex turn through the shared broker, terminates the worker process tree, and marks the job cancelled.
-- If multiple jobs are active, pass the explicit `job-id`.
+- If multiple jobs are active, pass the explicit `job-id`. Pass `--cwd <dir>` when cancelling without a `job-id` in another repository or worktree.
 
 ## `stop-broker`
 
 ```bash
-node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs stop-broker
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs stop-broker [--cwd <dir>]
 ```
 
-- Explicitly shuts down the shared workspace broker process (by default the broker also exits automatically after 30 minutes of inactivity).
+- Explicitly shuts down the shared workspace broker process (by default the broker also exits automatically after 30 minutes of inactivity). Pass `--cwd <dir>` to stop the broker belonging to another repository or worktree.

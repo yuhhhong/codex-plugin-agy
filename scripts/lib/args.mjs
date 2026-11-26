@@ -1,10 +1,18 @@
 export function parseArgs(argv, config = {}) {
   const valueOptions = new Set(config.valueOptions ?? []);
+  const multiValueOptions = new Set(config.multiValueOptions ?? []);
   const booleanOptions = new Set(config.booleanOptions ?? []);
   const aliasMap = config.aliasMap ?? {};
   const options = {};
   const positionals = [];
   let passthrough = false;
+
+  function pushMultiOption(key, value) {
+    if (!Array.isArray(options[key])) {
+      options[key] = [];
+    }
+    options[key].push(value);
+  }
 
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -25,11 +33,26 @@ export function parseArgs(argv, config = {}) {
     }
 
     if (token.startsWith("--")) {
-      const [rawKey, inlineValue] = token.slice(2).split("=", 2);
+      const rawToken = token.slice(2);
+      const equalsIndex = rawToken.indexOf("=");
+      const rawKey = equalsIndex === -1 ? rawToken : rawToken.slice(0, equalsIndex);
+      const inlineValue = equalsIndex === -1 ? undefined : rawToken.slice(equalsIndex + 1);
       const key = aliasMap[rawKey] ?? rawKey;
 
       if (booleanOptions.has(key)) {
         options[key] = inlineValue === undefined ? true : inlineValue !== "false";
+        continue;
+      }
+
+      if (multiValueOptions.has(key)) {
+        const nextValue = inlineValue ?? argv[index + 1];
+        if (nextValue === undefined) {
+          throw new Error(`Missing value for --${rawKey}`);
+        }
+        pushMultiOption(key, nextValue);
+        if (inlineValue === undefined) {
+          index += 1;
+        }
         continue;
       }
 
@@ -54,6 +77,16 @@ export function parseArgs(argv, config = {}) {
 
     if (booleanOptions.has(key)) {
       options[key] = true;
+      continue;
+    }
+
+    if (multiValueOptions.has(key)) {
+      const nextValue = argv[index + 1];
+      if (nextValue === undefined) {
+        throw new Error(`Missing value for -${shortKey}`);
+      }
+      pushMultiOption(key, nextValue);
+      index += 1;
       continue;
     }
 

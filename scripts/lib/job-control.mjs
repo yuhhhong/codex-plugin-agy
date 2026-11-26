@@ -2,7 +2,7 @@
 import fs from "node:fs";
 
 import { getSessionRuntimeStatus } from "./codex.mjs";
-import { getConfig, listJobs, readJobFile, resolveJobFile } from "./state.mjs";
+import { getConfig, listAllTrackedJobs, listJobs, readJobFile, resolveJobFile } from "./state.mjs";
 import { SESSION_ID_ENV } from "./tracked-jobs.mjs";
 import { resolveWorkspaceRoot } from "./workspace.mjs";
 
@@ -189,7 +189,7 @@ export function readStoredJob(workspaceRoot, jobId) {
   return readJobFile(jobFile);
 }
 
-function matchJobReference(jobs, reference, predicate = () => true) {
+function findJobReference(jobs, reference, predicate = () => true) {
   const filtered = jobs.filter(predicate);
   if (!reference) {
     return filtered[0] ?? null;
@@ -208,7 +208,7 @@ function matchJobReference(jobs, reference, predicate = () => true) {
     throw new Error(`Job reference "${reference}" is ambiguous. Use a longer job id.`);
   }
 
-  throw new Error(`No job found for "${reference}". Check codex-jobs (status) to list known jobs.`);
+  return null;
 }
 
 export function buildStatusSnapshot(cwd, options = {}) {
@@ -240,40 +240,85 @@ export function buildStatusSnapshot(cwd, options = {}) {
   };
 }
 
+function findExactJobReference(jobs, reference) {
+  if (!reference) {
+    return null;
+  }
+
+  const exactMatches = jobs.filter((job) => job.id === reference);
+  if (exactMatches.length === 1) {
+    return exactMatches[0];
+  }
+  if (exactMatches.length > 1) {
+    throw new Error(`Job reference "${reference}" is ambiguous across workspaces. Pass --cwd <dir> to disambiguate.`);
+  }
+
+  return null;
+}
+
 export function buildSingleJobSnapshot(cwd, reference, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const jobs = sortJobsNewestFirst(listJobs(workspaceRoot));
-  const selected = matchJobReference(jobs, reference);
+  let selected = findJobReference(jobs, reference);
+  let resolvedWorkspaceRoot = workspaceRoot;
+
+  if (!selected && reference) {
+    selected = findExactJobReference(sortJobsNewestFirst(listAllTrackedJobs()), reference);
+    if (selected?.workspaceRoot) {
+      resolvedWorkspaceRoot = selected.workspaceRoot;
+    }
+  }
+
   if (!selected) {
     throw new Error(`No job found for "${reference}". Check codex-jobs (status) to inspect known jobs.`);
   }
 
   return {
-    workspaceRoot,
+    workspaceRoot: resolvedWorkspaceRoot,
     job: enrichJob(selected, { maxProgressLines: options.maxProgressLines })
   };
 }
 
 export function resolveResultJob(cwd, reference) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
-  const jobs = sortJobsNewestFirst(reference ? listJobs(workspaceRoot) : filterJobsForCurrentSession(listJobs(workspaceRoot)));
-  const selected = matchJobReference(
-    jobs,
-    reference,
-    (job) => job.status === "completed" || job.status === "failed" || job.status === "cancelled"
-  );
+  const localJobs = sortJobsNewestFirst(reference ? listJobs(workspaceRoot) : filterJobsForCurrentSession(listJobs(workspaceRoot)));
+  const isFinished = (job) => job.status === "completed" || job.status === "failed" || job.status === "cancelled";
+  const isActive = (job) => job.status === "queued" || job.status === "running";
 
+  if (reference) {
+    const localMatch = findJobReference(localJobs, reference);
+    if (localMatch) {
+      if (isFinished(localMatch)) {
+        return { workspaceRoot, job: localMatch };
+      }
+      if (isActive(localMatch)) {
+        throw new Error(`Job ${localMatch.id} is still ${localMatch.status}. Check codex-jobs (status) and try again once it finishes.`);
+      }
+    }
+
+    const crossWorkspaceMatch = findExactJobReference(sortJobsNewestFirst(listAllTrackedJobs()), reference);
+    if (crossWorkspaceMatch) {
+      if (isFinished(crossWorkspaceMatch)) {
+        return { workspaceRoot: crossWorkspaceMatch.workspaceRoot, job: crossWorkspaceMatch };
+      }
+      if (isActive(crossWorkspaceMatch)) {
+        throw new Error(
+          `Job ${crossWorkspaceMatch.id} is still ${crossWorkspaceMatch.status}. Check codex-jobs (status) and try again once it finishes.`
+        );
+      }
+    }
+
+    throw new Error(`No finished job found for "${reference}". Check codex-jobs (status) to inspect active jobs.`);
+  }
+
+  const selected = findJobReference(localJobs, "", isFinished);
   if (selected) {
     return { workspaceRoot, job: selected };
   }
 
-  const active = matchJobReference(jobs, reference, (job) => job.status === "queued" || job.status === "running");
+  const active = findJobReference(localJobs, "", isActive);
   if (active) {
     throw new Error(`Job ${active.id} is still ${active.status}. Check codex-jobs (status) and try again once it finishes.`);
-  }
-
-  if (reference) {
-    throw new Error(`No finished job found for "${reference}". Check codex-jobs (status) to inspect active jobs.`);
   }
 
   throw new Error("No finished Codex jobs found for this repository yet.");
@@ -282,15 +327,29 @@ export function resolveResultJob(cwd, reference) {
 export function resolveCancelableJob(cwd, reference, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const jobs = sortJobsNewestFirst(listJobs(workspaceRoot));
-  const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running");
+  const isActive = (job) => job.status === "queued" || job.status === "running";
 
   if (reference) {
-    const selected = matchJobReference(activeJobs, reference);
-    if (!selected) {
-      throw new Error(`No active job found for "${reference}".`);
+    const localMatch = findJobReference(jobs, reference);
+    if (localMatch) {
+      if (isActive(localMatch)) {
+        return { workspaceRoot, job: localMatch };
+      }
+      throw new Error(`Job ${localMatch.id} is already ${localMatch.status} and cannot be cancelled.`);
     }
-    return { workspaceRoot, job: selected };
+
+    const crossWorkspaceMatch = findExactJobReference(sortJobsNewestFirst(listAllTrackedJobs()), reference);
+    if (crossWorkspaceMatch) {
+      if (isActive(crossWorkspaceMatch)) {
+        return { workspaceRoot: crossWorkspaceMatch.workspaceRoot, job: crossWorkspaceMatch };
+      }
+      throw new Error(`Job ${crossWorkspaceMatch.id} is already ${crossWorkspaceMatch.status} and cannot be cancelled.`);
+    }
+
+    throw new Error(`No active job found for "${reference}".`);
   }
+
+  const activeJobs = jobs.filter(isActive);
 
   const sessionScopedActiveJobs = filterJobsForCurrentSession(activeJobs, options);
 

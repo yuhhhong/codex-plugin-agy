@@ -12,12 +12,15 @@ The final user-visible response should preserve Codex's output verbatim.
 ## Execution mode & resume check
 
 - If the user did not supply a request, ask what Codex should investigate or fix.
-- Preserve `--background`, `--wait`, `--model <model|spark>`, and `--effort <none|minimal|low|medium|high|xhigh>` in the prompt forwarded to the `codex-rescue` subagent so it applies those controls cleanly.
+- Preserve `--background`, `--wait`, `--cwd <dir>` (or `-C <dir>`), repeatable `--add-dir <dir>`, `--model <model|spark>`, and `--effort <none|minimal|low|medium|high|xhigh>` in the prompt forwarded to the `codex-rescue` subagent so it applies those controls cleanly.
+- Multi-repository / Git worktree routing:
+  - When a single coordinated task needs write access across additional sibling repositories or separate Git worktrees alongside the primary workspace, pass repeatable `--add-dir <dir>` flags (with `--write`).
+  - When a task should run strictly inside another repository or Git worktree with its own isolated state and thread history, pass `--cwd <dir>` (or `-C <dir>`).
 - If the request includes `--resume` or `--fresh`, do not ask whether to continue. The user already chose.
-- Otherwise, before starting Codex, check for a resumable rescue thread in this repository by running:
+- Otherwise, before starting Codex, check for a resumable rescue thread in the target repository (passing `--cwd <dir>` whenever the task targets another directory) by running:
 
 ```bash
-node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task-resume-candidate --json
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task-resume-candidate [--cwd <dir>] --json
 ```
 
 (Fallback relative path: [codex-companion.mjs](../../scripts/codex-companion.mjs).)
@@ -34,7 +37,7 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task-
 
 ## Operating rules
 
-- You may optionally consult `gpt-5-4-prompting` to tighten a complex task description before forwarding, while preserving all user flags (`--background`, `--wait`, `--resume`, `--fresh`, `--model`, `--effort`, and any read-only constraint).
+- You may optionally consult `gpt-5-4-prompting` to tighten a complex task description before forwarding, while preserving all user flags (`--background`, `--wait`, `--cwd`, `-C`, `--add-dir`, `--resume`, `--fresh`, `--model`, `--effort`, and any read-only constraint).
 - The `codex-rescue` subagent is a thin forwarder only. Do not ask it to inspect files, monitor progress, poll status, fetch results, cancel jobs, summarize output, or do follow-up work of its own.
 - Leave `--effort` unset unless the user explicitly asks for a specific reasoning effort.
 - Leave `--model` unset unless the user explicitly asks for one. If they ask for `spark`, map it to `gpt-5.3-codex-spark`.

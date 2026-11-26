@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-Use your local Codex CLI from inside **Antigravity (AGY)** for code reviews, adversarial design reviews, or delegated coding tasks — ported from OpenAI's official [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) into a native Antigravity plugin.
+Use your local Codex CLI from inside **Antigravity (AGY)** for code reviews, adversarial design reviews, or delegated coding tasks — originally ported from OpenAI's official [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) and continuously enhanced beyond a 1:1 port for Antigravity and real-world engineering workflows.
 
 ## What You Get
 
@@ -117,10 +117,12 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs adver
 
 ### Delegate tasks (`codex-rescue`)
 
-Hands debugging, investigation, or implementation tasks to Codex through the `codex-rescue` subagent. Supports `--write`, `--background`, `--resume-last`, `--model <model|spark>`, and `--effort <none|minimal|low|medium|high|xhigh>`.
+Hands debugging, investigation, or implementation tasks to Codex through the `codex-rescue` subagent. Supports `--write`, repeatable `--add-dir <dir>` (for multi-repo or Git worktree edits in one session), `--cwd <dir>` / `-C <dir>`, `--background`, `--resume-last`, `--model <model|spark>`, and `--effort <none|minimal|low|medium|high|xhigh>`.
 
 ```bash
 node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task --write "fix the failing unit test with the smallest safe patch"
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task --write --add-dir ../sibling-repo --add-dir ../worktree-dir "update the shared API contract across repos"
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task --cwd ../sibling-repo --write "fix validation only inside the target repo"
 node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task --background --write "investigate and fix the flaky integration test"
 node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task --resume-last --write "apply the top fix from the last run"
 ```
@@ -139,13 +141,15 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs stop-
 
 Completed tasks also print `codex resume <session-id>` so you can continue the thread directly in the Codex CLI or App.
 
-## Key Differences from Upstream `openai/codex-plugin-cc`
+## Relationship to Upstream `openai/codex-plugin-cc`
 
-1. **Native Antigravity Plugin Layout**: Uses root `plugin.json`, `rules/AGENTS.md`, `agents/codex-rescue.md`, and `skills/*/SKILL.md` without `.claude-plugin/` or `${CLAUDE_PLUGIN_ROOT}` dependencies.
-2. **State Directory**: Persists job state and broker metadata under `~/.gemini/config/plugin-data/codex-plugin-agy/state` (overridable via `CODEX_COMPANION_STATE_DIR` or `PLUGIN_DATA`).
-3. **Detached Background Reviews**: Adds a native `review-worker` so both `review --background` and `adversarial-review --background` run through the same tracked job queue as `task --background`.
-4. **Idle Broker Shutdown**: Adds a 30-minute idle timeout to `app-server-broker.mjs` plus a `stop-broker` subcommand to compensate for environments without a `SessionEnd` hook.
-5. **Deferred for Phase 2**: Claude-specific `transfer` (`~/.claude/projects/*.jsonl`) and `hooks.json` (`Stop` review gate) are intentionally omitted from the initial release.
+This project started as a port of `openai/codex-plugin-cc` and evolves independently for Antigravity and practical development workflows:
+
+1. **Native Antigravity Plugin Layout**: Uses root `plugin.json`, `rules/AGENTS.md`, `agents/codex-rescue.md`, and `skills/*/SKILL.md`, persisting state under `~/.gemini/config/plugin-data/codex-plugin-agy/state` with no Claude-specific paths or env vars.
+2. **Runtime & Job Management Enhancements**: Adds unified detached background workers for both tasks and reviews (`task-worker` / `review-worker`), automatic idle broker shutdown with `stop-broker`, and cross-workspace job tracking.
+3. **Ongoing Workflow Extensions & Trimming**: Omits Claude-specific features (`transfer` and Claude `hooks.json`) while adding Antigravity-focused improvements such as multi-repository and Git worktree support.
+
+For complete flags, refer to `node scripts/codex-companion.mjs --help` and `skills/*/SKILL.md`. For version-by-version additions and fixes, see [CHANGELOG.md](./CHANGELOG.md) or [GitHub Releases](https://github.com/yuhhhong/codex-plugin-agy/releases).
 
 ## License & Attribution
 

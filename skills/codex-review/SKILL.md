@@ -17,7 +17,7 @@ Run a Codex review through the shared built-in reviewer.
 
 - If the user explicitly requested `--wait` / foreground, do not ask. Run the review in the foreground.
 - If the user explicitly requested `--background`, do not ask. Run the review in the background.
-- Otherwise, estimate the review size before asking:
+- Otherwise, estimate the review size before asking (when `--cwd <dir>` / `-C <dir>` is set, run all `git` inspection commands with `git -C <dir>`):
   - For working-tree review, start with `git status --short --untracked-files=all`.
   - For working-tree review, also inspect both `git diff --shortstat --cached` and `git diff --shortstat`.
   - For base-branch review (`--base <ref>`), use `git diff --shortstat <base>...HEAD`.
@@ -32,7 +32,7 @@ Run a Codex review through the shared built-in reviewer.
 
 ## Argument handling
 
-- Supported flags: `--wait`, `--background`, `--base <ref>`, `--scope auto|working-tree|branch`, `--model <model>`.
+- Supported flags: `--cwd <dir>` (or `-C <dir>`), `--wait`, `--background`, `--base <ref>`, `--scope auto|working-tree|branch`, `--model <model>`.
 - Preserve the user's flags and intent without adding extra review instructions.
 - `codex-review` is native-review only. It does not support staged-only review, unstaged-only review, or extra focus text.
 - If the user needs custom review instructions or adversarial framing, use `codex-adversarial-review`.

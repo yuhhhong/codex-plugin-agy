@@ -87,6 +87,27 @@ function buildTurnInput(prompt) {
   return [{ type: "text", text: prompt, text_elements: [] }];
 }
 
+async function resolveTurnSandboxPolicy(client, cwd, options = {}) {
+  const extraRoots = Array.isArray(options.writableRoots) ? options.writableRoots.filter(Boolean) : [];
+  if (options.sandbox !== "workspace-write" || extraRoots.length === 0) {
+    return null;
+  }
+
+  // 继承用户 config.toml 中已有的 sandbox_workspace_write 配置，仅扩展 writableRoots。
+  const configResponse = await client.request("config/read", { includeLayers: false, cwd });
+  const workspaceWriteConfig = configResponse?.config?.sandbox_workspace_write ?? null;
+  const configuredRoots = Array.isArray(workspaceWriteConfig?.writable_roots) ? workspaceWriteConfig.writable_roots : [];
+  const mergedRoots = [...new Set([...configuredRoots, ...extraRoots].map((root) => path.resolve(cwd, String(root))))];
+
+  return {
+    type: "workspaceWrite",
+    writableRoots: mergedRoots,
+    networkAccess: Boolean(workspaceWriteConfig?.network_access),
+    excludeTmpdirEnvVar: Boolean(workspaceWriteConfig?.exclude_tmpdir_env_var),
+    excludeSlashTmp: Boolean(workspaceWriteConfig?.exclude_slash_tmp)
+  };
+}
+
 function shorten(text, limit = 72) {
   const normalized = String(text ?? "").trim().replace(/\s+/g, " ");
   if (!normalized) {
@@ -1013,17 +1034,20 @@ export async function runAppServerTurn(cwd, options = {}) {
       throw new Error("A prompt is required for this Codex run.");
     }
 
+    const sandboxPolicy = await resolveTurnSandboxPolicy(client, cwd, options);
+    const turnParams = {
+      threadId,
+      input: buildTurnInput(prompt),
+      model: options.model ?? null,
+      effort: options.effort ?? null,
+      outputSchema: options.outputSchema ?? null,
+      ...(sandboxPolicy ? { sandboxPolicy } : {})
+    };
+
     const turnState = await captureTurn(
       client,
       threadId,
-      () =>
-        client.request("turn/start", {
-          threadId,
-          input: buildTurnInput(prompt),
-          model: options.model ?? null,
-          effort: options.effort ?? null,
-          outputSchema: options.outputSchema ?? null
-        }),
+      () => client.request("turn/start", turnParams),
       { onProgress: options.onProgress }
     );
 

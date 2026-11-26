@@ -28,6 +28,12 @@ function defaultState() {
   };
 }
 
+export function resolveStateRoot() {
+  const customStateDir = process.env[STATE_DIR_ENV];
+  const pluginDataDir = process.env[PLUGIN_DATA_ENV];
+  return customStateDir || (pluginDataDir ? path.join(pluginDataDir, "state") : DEFAULT_STATE_ROOT_DIR);
+}
+
 export function resolveStateDir(cwd) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   let canonicalWorkspaceRoot = workspaceRoot;
@@ -40,10 +46,7 @@ export function resolveStateDir(cwd) {
   const slugSource = path.basename(workspaceRoot) || "workspace";
   const slug = slugSource.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "workspace";
   const hash = createHash("sha256").update(canonicalWorkspaceRoot).digest("hex").slice(0, 16);
-  const customStateDir = process.env[STATE_DIR_ENV];
-  const pluginDataDir = process.env[PLUGIN_DATA_ENV];
-  const stateRoot = customStateDir || (pluginDataDir ? path.join(pluginDataDir, "state") : DEFAULT_STATE_ROOT_DIR);
-  return path.join(stateRoot, `${slug}-${hash}`);
+  return path.join(resolveStateRoot(), `${slug}-${hash}`);
 }
 
 export function resolveStateFile(cwd) {
@@ -151,6 +154,37 @@ export function upsertJob(cwd, jobPatch) {
 
 export function listJobs(cwd) {
   return loadState(cwd).jobs;
+}
+
+export function listAllTrackedJobs() {
+  const stateRoot = resolveStateRoot();
+  if (!fs.existsSync(stateRoot)) {
+    return [];
+  }
+
+  const jobs = [];
+  for (const entry of fs.readdirSync(stateRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const stateFile = path.join(stateRoot, entry.name, STATE_FILE_NAME);
+    if (!fs.existsSync(stateFile)) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+      if (Array.isArray(parsed.jobs)) {
+        for (const job of parsed.jobs) {
+          if (job && typeof job.workspaceRoot === "string" && job.workspaceRoot) {
+            jobs.push(job);
+          }
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+  return jobs;
 }
 
 export function setConfig(cwd, key, value) {

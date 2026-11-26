@@ -1,7 +1,7 @@
 {
   "name": "codex-plugin-agy",
   "displayName": "Codex Plugin Agy",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Use your local Codex CLI from Antigravity to run code reviews, adversarial reviews, and delegated tasks through a shared app-server broker.",
   "logo": "assets/logo.svg",
   "author": {

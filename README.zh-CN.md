@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-将 OpenAI 官方 Claude Code 插件 [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) 移植为原生 **Antigravity (AGY) Plugin**，在 Antigravity 中复用本机 `codex app-server`、共享 broker 与后台异步任务队列，将本机 Codex 作为独立的代码审查与任务执行子代理使用。
+将 OpenAI 官方 Claude Code 插件 [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) 移植为原生 **Antigravity (AGY) Plugin**，并面向 Antigravity 与日常工程场景持续进行独立增强（而非纯 1:1 搬运），复用本机 `codex app-server`、共享 broker 与后台异步任务队列，将本机 Codex 作为独立的代码审查与任务执行子代理使用。
 
 ## 前置条件
 
@@ -98,8 +98,10 @@ node scripts/codex-companion.mjs review --background --base main
 # 对抗式审查
 node scripts/codex-companion.mjs adversarial-review --wait "重点检查并发与回滚路径"
 
-# 委派任务（写权限 / 后台 / 续跑）
+# 委派任务（写权限 / 跨仓联动 / 指定目录 / 后台 / 续跑）
 node scripts/codex-companion.mjs task --write "修复单测中的竞态问题"
+node scripts/codex-companion.mjs task --write --add-dir ../sibling-repo --add-dir ../worktree-dir "联动更新主仓与关联仓库的接口定义"
+node scripts/codex-companion.mjs task --cwd ../sibling-repo --write "仅在目标仓库内修复接口校验"
 node scripts/codex-companion.mjs task --background --write "实现缓存失效逻辑并补齐测试"
 node scripts/codex-companion.mjs task --resume-last --write "继续应用上一轮定位的修复"
 
@@ -110,12 +112,15 @@ node scripts/codex-companion.mjs cancel <job-id>
 node scripts/codex-companion.mjs stop-broker
 ```
 
-## 与上游 `openai/codex-plugin-cc` 的主要差异（首期）
+## 与上游 `openai/codex-plugin-cc` 的关系与定位
 
-1. **原生 Antigravity 结构**：采用根目录 `plugin.json`、`rules/AGENTS.md`、`agents/codex-rescue.md`、`skills/*/SKILL.md`，移除 `.claude-plugin/` 与 `${CLAUDE_PLUGIN_ROOT}` 依赖。
-2. **后台审查支持**：为 `review` / `adversarial-review` 补齐原生 `--background` detached worker（`review-worker`），与 `task --background` 统一由本地任务状态机托管。
-3. **Broker 闲置自动回收**：为 `app-server-broker.mjs` 增加 30 分钟无连接自动退出及 `stop-broker` 子命令，适配无 `SessionEnd` Hook 的运行环境。
-4. **首期裁剪项**：暂不移植依赖 Claude 专属 JSONL schema 的 `transfer` 命令，以及 `hooks.json`（`Stop` review gate 留待二期按 Antigravity Hook 契约适配）。
+本项目源于 `openai/codex-plugin-cc` 移植，但会围绕 Antigravity 与实际开发工作流持续独立演进，主要差异方向包括：
+
+1. **原生 Antigravity 插件结构**：采用根目录 `plugin.json`、`rules/AGENTS.md`、`agents/codex-rescue.md` 与 `skills/*/SKILL.md`，状态目录默认持久化至 `~/.gemini/config/plugin-data/codex-plugin-agy/state`，无 Claude 专属目录或环境变量依赖。
+2. **运行时与任务管理改造**：支持审查与任务的统一后台 detached worker（`review-worker` / `task-worker`）、共享 broker 闲置自动回收（`stop-broker`）以及跨仓任务检索等运行时增强。
+3. **持续面向实战场景扩展与裁剪**：按 Antigravity 生态能力裁剪 Claude 专属特性（如 `transfer` 与 Claude `hooks.json`），并独立补齐多仓库 / Git Worktree 协作等实用能力。
+
+完整参数请以 `node scripts/codex-companion.mjs --help` 及各 `skills/*/SKILL.md` 为准；历次新增特性与变更记录请查看 [CHANGELOG.md](./CHANGELOG.md) 或 [GitHub Releases](https://github.com/yuhhhong/codex-plugin-agy/releases)。
 
 ## 开源协议与致谢
 

@@ -81,14 +81,14 @@ function printUsage() {
   console.log(
     [
       "Usage:",
-      "  node scripts/codex-companion.mjs setup [--enable-review-gate|--disable-review-gate] [--json]",
-      "  node scripts/codex-companion.mjs review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>]",
-      "  node scripts/codex-companion.mjs adversarial-review [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>] [focus text]",
-      "  node scripts/codex-companion.mjs task [--background] [--write] [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <none|minimal|low|medium|high|xhigh>] [prompt]",
-      "  node scripts/codex-companion.mjs status [job-id] [--wait] [--timeout-ms <ms>] [--all] [--json]",
-      "  node scripts/codex-companion.mjs result [job-id] [--json]",
-      "  node scripts/codex-companion.mjs cancel [job-id] [--json]",
-      "  node scripts/codex-companion.mjs stop-broker [--json]"
+      "  node scripts/codex-companion.mjs setup [--cwd <dir>] [--enable-review-gate|--disable-review-gate] [--json]",
+      "  node scripts/codex-companion.mjs review [--cwd <dir>] [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>]",
+      "  node scripts/codex-companion.mjs adversarial-review [--cwd <dir>] [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>] [focus text]",
+      "  node scripts/codex-companion.mjs task [--cwd <dir>] [--background] [--write] [--add-dir <dir>]... [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <none|minimal|low|medium|high|xhigh>] [prompt]",
+      "  node scripts/codex-companion.mjs status [job-id] [--cwd <dir>] [--wait] [--timeout-ms <ms>] [--all] [--json]",
+      "  node scripts/codex-companion.mjs result [job-id] [--cwd <dir>] [--json]",
+      "  node scripts/codex-companion.mjs cancel [job-id] [--cwd <dir>] [--json]",
+      "  node scripts/codex-companion.mjs stop-broker [--cwd <dir>] [--json]"
     ].join("\n")
   );
 }
@@ -159,6 +159,26 @@ function resolveCommandCwd(options = {}) {
 
 function resolveCommandWorkspace(options = {}) {
   return resolveWorkspaceRoot(resolveCommandCwd(options));
+}
+
+function resolveWritableRoots(cwd, rawAddDirs = []) {
+  const roots = [];
+  const seen = new Set();
+  for (const entry of rawAddDirs) {
+    const normalized = String(entry ?? "").trim();
+    if (!normalized) {
+      continue;
+    }
+    const resolved = path.resolve(cwd, normalized);
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      throw new Error(`--add-dir path does not exist or is not a directory: ${resolved}`);
+    }
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      roots.push(resolved);
+    }
+  }
+  return roots;
 }
 
 function sleep(ms) {
@@ -325,7 +345,7 @@ async function waitForSingleJobSnapshot(cwd, reference, options = {}) {
 
   while (isActiveJobStatus(snapshot.job.status) && Date.now() < deadline) {
     await sleep(Math.min(pollIntervalMs, Math.max(0, deadline - Date.now())));
-    snapshot = buildSingleJobSnapshot(cwd, reference);
+    snapshot = buildSingleJobSnapshot(snapshot.workspaceRoot, reference);
   }
 
   return {
@@ -491,6 +511,7 @@ async function executeTaskRun(request) {
     model: request.model,
     effort: request.effort,
     sandbox: request.write ? "workspace-write" : "read-only",
+    writableRoots: request.addDirs ?? [],
     onProgress: request.onProgress,
     persistThread: true,
     threadName: resumeThreadId ? null : buildPersistentTaskThreadName(request.prompt || DEFAULT_CONTINUE_PROMPT)
@@ -556,7 +577,9 @@ function buildTaskRunMetadata({ prompt, resumeLast = false }) {
 }
 
 function renderQueuedJobLaunch(payload) {
-  return `${payload.title} started in the background as ${payload.jobId}. Check progress via codex-jobs (status ${payload.jobId}).\n`;
+  const currentWorkspace = resolveWorkspaceRoot(process.cwd());
+  const workspaceSuffix = payload.workspaceRoot && payload.workspaceRoot !== currentWorkspace ? ` (workspace: ${payload.workspaceRoot})` : "";
+  return `${payload.title} started in the background as ${payload.jobId}${workspaceSuffix}. Check progress via codex-jobs (status ${payload.jobId}).\n`;
 }
 
 function getJobKindLabel(kind, jobClass) {
@@ -603,7 +626,7 @@ function buildTaskJob(workspaceRoot, taskMetadata, write) {
   });
 }
 
-function buildTaskRequest({ cwd, model, effort, prompt, write, resumeLast, jobId }) {
+function buildTaskRequest({ cwd, model, effort, prompt, write, resumeLast, jobId, addDirs = [] }) {
   return {
     cwd,
     model,
@@ -611,7 +634,8 @@ function buildTaskRequest({ cwd, model, effort, prompt, write, resumeLast, jobId
     prompt,
     write,
     resumeLast,
-    jobId
+    jobId,
+    addDirs
   };
 }
 
@@ -678,6 +702,7 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
       status: "queued",
       title: job.title,
       summary: job.summary,
+      workspaceRoot: job.workspaceRoot,
       logFile
     },
     logFile
@@ -754,6 +779,7 @@ async function handleReview(argv) {
 async function handleTask(argv) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["model", "effort", "cwd", "prompt-file"],
+    multiValueOptions: ["add-dir"],
     booleanOptions: ["json", "write", "resume-last", "resume", "fresh", "background"],
     aliasMap: {
       m: "model"
@@ -772,6 +798,10 @@ async function handleTask(argv) {
     throw new Error("Choose either --resume/--resume-last or --fresh.");
   }
   const write = Boolean(options.write);
+  const addDirs = resolveWritableRoots(cwd, options["add-dir"]);
+  if (addDirs.length > 0 && !write) {
+    throw new Error("--add-dir requires --write.");
+  }
   const taskMetadata = buildTaskRunMetadata({
     prompt,
     resumeLast
@@ -789,7 +819,8 @@ async function handleTask(argv) {
       prompt,
       write,
       resumeLast,
-      jobId: job.id
+      jobId: job.id,
+      addDirs
     });
     const { payload } = enqueueBackgroundJob("task-worker", cwd, job, request);
     outputCommandResult(payload, renderQueuedJobLaunch(payload), options.json);
@@ -808,6 +839,7 @@ async function handleTask(argv) {
         write,
         resumeLast,
         jobId: job.id,
+        addDirs,
         onProgress: progress
       }),
     { json: options.json }
@@ -987,7 +1019,7 @@ async function handleCancel(argv) {
   const threadId = existing.threadId ?? job.threadId ?? null;
   const turnId = existing.turnId ?? job.turnId ?? null;
 
-  const interrupt = await interruptAppServerTurn(cwd, { threadId, turnId });
+  const interrupt = await interruptAppServerTurn(workspaceRoot, { threadId, turnId });
   if (interrupt.attempted) {
     appendLogLine(
       job.logFile,
