@@ -1,9 +1,9 @@
 {
   "name": "codex-plugin-agy",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
-  "description": "Native Antigravity plugin porting openai/codex-plugin-cc to use local Codex CLI as an execution and review subagent.",
+  "description": "Native Antigravity plugin porting openai/codex-plugin-cc to use local Codex CLI for code reviews and delegated coding tasks.",
   "homepage": "https://github.com/yuhhhong/codex-plugin-agy",
   "repository": {
     "type": "git",

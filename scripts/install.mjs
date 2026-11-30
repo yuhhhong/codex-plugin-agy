@@ -17,7 +17,6 @@ const INSTALL_ENTRIES = [
   "README.zh-CN.md",
   "assets",
   "rules",
-  "agents",
   "skills",
   "prompts",
   "schemas",
@@ -101,7 +100,7 @@ function installCopy(targetDir) {
     fs.cpSync(src, path.join(targetDir, entry), { recursive: true });
   }
   console.log(`Installed ${PLUGIN_NAME} to: ${targetDir}`);
-  console.log("Antigravity will automatically load its rules, skills, and subagent on the next turn.");
+  console.log("Antigravity will automatically load its rules and skills on the next turn.");
 }
 
 function installLink(targetDir) {
@@ -114,7 +113,7 @@ function installLink(targetDir) {
   const linkType = process.platform === "win32" ? "junction" : "dir";
   fs.symlinkSync(SOURCE_DIR, targetDir, linkType);
   console.log(`Linked ${PLUGIN_NAME}: ${targetDir} -> ${SOURCE_DIR}`);
-  console.log("Antigravity will automatically load its rules, skills, and subagent on the next turn.");
+  console.log("Antigravity will automatically load its rules and skills on the next turn.");
 }
 
 function uninstall(targetDir) {

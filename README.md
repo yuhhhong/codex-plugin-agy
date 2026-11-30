@@ -4,11 +4,14 @@ English | [简体中文](./README.zh-CN.md)
 
 Use your local Codex CLI from inside **Antigravity (AGY)** for code reviews, adversarial design reviews, or delegated coding tasks — originally ported from OpenAI's official [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) and continuously enhanced beyond a 1:1 port for Antigravity and real-world engineering workflows.
 
+> [!NOTE]
+> **Quota Notice**: This plugin uses a pure `rules` + `skills` layout and **registers no custom/plugin agents (`agents/`)**. Everything runs directly in Antigravity's default main agent via local Codex CLI, so it is **not affected by Antigravity's higher quota multiplier for custom/plugin agents (e.g., the 4× burn rate introduced in `agy 1.5.17+`; see [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890))** and stays on the standard default rate. When upgrading from `v1.1.0` or earlier, `git pull` or re-running the installer automatically removes the legacy `agents/` directory.
+
 ## What You Get
 
 - **`codex-review`** skill for standard read-only Codex code review (working tree or branch diff)
 - **`codex-adversarial-review`** skill for steerable challenge reviews questioning design choices, tradeoffs, and failure modes
-- **`codex-rescue`** skill + native **`codex-rescue`** subagent to delegate investigations, fixes, or follow-up work to Codex
+- **`codex-rescue`** skill to delegate investigations, fixes, or follow-up work directly to Codex
 - **`codex-jobs`** skill (`status`, `result`, `cancel`, `stop-broker`) to track and manage background Codex runs
 - **`codex-setup`** skill to check local Codex CLI availability and authentication
 - **`gpt-5-4-prompting`** skill + reference library for structured Codex / GPT-5.4 prompting
@@ -117,7 +120,7 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs adver
 
 ### Delegate tasks (`codex-rescue`)
 
-Hands debugging, investigation, or implementation tasks to Codex through the `codex-rescue` subagent. Supports `--write`, repeatable `--add-dir <dir>` (for multi-repo or Git worktree edits in one session), `--cwd <dir>` / `-C <dir>`, `--background`, `--resume-last`, `--model <model|spark>`, and `--effort <none|minimal|low|medium|high|xhigh>`.
+Hands debugging, investigation, or implementation tasks directly to Codex via the `codex-rescue` skill. Supports `--write`, repeatable `--add-dir <dir>` (for multi-repo or Git worktree edits in one session), `--cwd <dir>` / `-C <dir>`, `--background`, `--resume-last`, `--model <model|spark>`, and `--effort <none|minimal|low|medium|high|xhigh>`.
 
 ```bash
 node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task --write "fix the failing unit test with the smallest safe patch"
@@ -145,7 +148,7 @@ Completed tasks also print `codex resume <session-id>` so you can continue the t
 
 This project started as a port of `openai/codex-plugin-cc` and evolves independently for Antigravity and practical development workflows:
 
-1. **Native Antigravity Plugin Layout**: Uses root `plugin.json`, `rules/AGENTS.md`, `agents/codex-rescue.md`, and `skills/*/SKILL.md`, persisting state under `~/.gemini/config/plugin-data/codex-plugin-agy/state` with no Claude-specific paths or env vars.
+1. **Native Antigravity Plugin Layout**: Uses root `plugin.json`, `rules/AGENTS.md`, and `skills/*/SKILL.md` (with no custom/plugin `agents/`), persisting state under `~/.gemini/config/plugin-data/codex-plugin-agy/state` with no Claude-specific paths or env vars.
 2. **Runtime & Job Management Enhancements**: Adds unified detached background workers for both tasks and reviews (`task-worker` / `review-worker`), automatic idle broker shutdown with `stop-broker`, and cross-workspace job tracking.
 3. **Ongoing Workflow Extensions & Trimming**: Omits Claude-specific features (`transfer` and Claude `hooks.json`) while adding Antigravity-focused improvements such as multi-repository and Git worktree support.
 

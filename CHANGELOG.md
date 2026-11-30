@@ -2,6 +2,28 @@
 
 本文件记录 `codex-plugin-agy` 的重要版本变更。推送 `vX.Y.Z` Tag 后，GitHub Actions 会自动校验版本号一致性并提取对应版本章节发布为 GitHub Release。
 
+## [1.1.1] - 2026-11-30
+
+### 简体中文
+
+#### 变更
+- 移除插件自定义子代理 `agents/codex-rescue.md`，将全部转发与参数路由规则合并至 `skills/codex-rescue/SKILL.md`，由 Antigravity 默认主代理直接调用 `codex-companion.mjs task`，以规避 Antigravity 对自定义/插件 Agent 施加的高配额倍率（如 `agy 1.5.17+` 的 4× 配额消耗）并减少中间转发的额外 token 开销。
+- 同步更新 `rules/AGENTS.md`、`scripts/install.mjs`（移出 `agents` 安装项）、`package.json` 及中英文 README，补充纯 `rules` + `skills` 架构配额说明与从 `v1.1.0` 及更早版本升级时的清理提示。
+
+#### 修复
+- 修复 `skills/codex-rescue/SKILL.md` 中确认框选择新建线程可能被续跑关键词推断覆盖的问题，明确显式 `--resume` / `--fresh` 与确认框选择始终优先。
+- 修正 `skills/gpt-5-4-prompting/references/codex-prompt-recipes.md` 中的旧前缀 `codex:codex-rescue` 并与 `codex-rescue` 的只读诊断规则对齐。
+
+### English
+
+#### Changed
+- Removed the custom plugin subagent `agents/codex-rescue.md` and merged all forwarding and argument routing rules into `skills/codex-rescue/SKILL.md`, so Antigravity's default main agent invokes `codex-companion.mjs task` directly — avoiding higher quota multipliers for custom/plugin agents (e.g., the 4× burn rate in `agy 1.5.17+`) and eliminating extra subagent forwarding token overhead.
+- Updated `rules/AGENTS.md`, `scripts/install.mjs` (removing `agents` from install entries), `package.json`, `README.md`, and `README.zh-CN.md` with a quota notice for the pure `rules` + `skills` layout and upgrade guidance from `v1.1.0` or earlier.
+
+#### Fixed
+- Fixed resume routing precedence in `skills/codex-rescue/SKILL.md` so choosing `Start a new Codex thread` in the confirmation prompt acts as an explicit `--fresh` decision and cannot be overridden by follow-up keyword inference.
+- Updated `skills/gpt-5-4-prompting/references/codex-prompt-recipes.md` to replace the legacy `codex:codex-rescue` prefix and align pure diagnosis/research recipes with the read-only default in `codex-rescue`.
+
 ## [1.1.0] - 2026-11-26
 
 ### 简体中文

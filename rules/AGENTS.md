@@ -14,7 +14,7 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs <subc
 node "$env:USERPROFILE\.gemini\config\plugins\codex-plugin-agy\scripts\codex-companion.mjs" <subcommand> ...
 ```
 
-Use the bundled skills and subagent (`codex-setup`, `codex-review`, `codex-adversarial-review`, `codex-rescue`, `codex-jobs`, `gpt-5-4-prompting`, and the `codex-rescue` subagent) according to the user's request.
+Use the bundled skills (`codex-setup`, `codex-review`, `codex-adversarial-review`, `codex-rescue`, `codex-jobs`, and `gpt-5-4-prompting`) according to the user's request. Run them directly from the main agent rather than spawning a custom plugin subagent.
 
 ## Codex Result Handling
 
