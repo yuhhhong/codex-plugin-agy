@@ -5,7 +5,7 @@ English | [简体中文](./README.zh-CN.md)
 Use your local Codex CLI from inside **Antigravity (AGY)** for code reviews, adversarial design reviews, or delegated coding tasks — originally ported from OpenAI's official [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) and continuously enhanced beyond a 1:1 port for Antigravity and real-world engineering workflows.
 
 > [!NOTE]
-> **Quota Notice**: This plugin uses a pure `rules` + `skills` layout and **registers no custom/plugin agents (`agents/`)**. Everything runs directly in Antigravity's default main agent via local Codex CLI, so it is **not affected by Antigravity's higher quota multiplier for custom/plugin agents (e.g., the 4× burn rate introduced in `agy 1.5.17+`; see [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890))** and stays on the standard default rate. When upgrading from `v1.1.0` or earlier, `git pull` or re-running the installer automatically removes the legacy `agents/` directory.
+> **Architecture & Quota Notice**: This plugin uses a pure `rules` + `skills` layout and **registers no custom/plugin agents (`agents/`)**. Everything runs directly in Antigravity's default main agent via local Codex CLI, avoiding extra subagent forwarding token overhead and always staying on the default main-agent rate (while Google has since reverted the 4× custom/plugin agent quota multiplier introduced in `agy 1.5.17+` — see [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890) — running in the default main agent keeps the plugin insulated from similar policy changes). When upgrading from `v1.1.0` or earlier, `git pull` or re-running the installer automatically removes the legacy `agents/` directory.
 
 ## What You Get
 

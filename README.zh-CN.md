@@ -5,7 +5,7 @@
 将 OpenAI 官方 Claude Code 插件 [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) 移植为原生 **Antigravity (AGY) Plugin**，并面向 Antigravity 与日常工程场景持续进行独立增强（而非纯 1:1 搬运），复用本机 `codex app-server`、共享 broker 与后台异步任务队列，将本机 Codex 作为独立的代码审查与任务执行引擎使用。
 
 > [!NOTE]
-> **配额说明**：本插件采用纯 `rules` + `skills` 架构，**不注册任何自定义/插件 Agent（`agents/`）**，所有操作均在 Antigravity 默认主代理中直接调用本机 Codex CLI，因此**不受 Antigravity 对自定义/插件 Agent 施加高配额倍率（如 `agy 1.5.17+` 的 4× 配额消耗，见 [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890)）的影响**，按默认标准费率运行。从 `v1.1.0` 及更早版本升级时，使用 `git pull` 或重新运行安装脚本会自动移除旧版 `agents/` 目录。
+> **架构与配额说明**：本插件采用纯 `rules` + `skills` 架构，**不注册任何自定义/插件 Agent（`agents/`）**，所有操作均在 Antigravity 默认主代理中直接调用本机 Codex CLI。一方面减少中间转发的额外 token 开销，另一方面始终按默认主代理标准费率运行（此前 `agy 1.5.17+` 对自定义/插件 Agent 施加的 4× 配额倍率虽已由官方回滚，见 [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890)，但采用默认主代理仍可避免同类策略变动带来的影响）。从 `v1.1.0` 及更早版本升级时，`git pull` 或重新运行安装脚本会自动移除旧版 `agents/` 目录。
 
 ## 前置条件
 
