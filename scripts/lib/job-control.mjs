@@ -256,10 +256,19 @@ function findExactJobReference(jobs, reference) {
   return null;
 }
 
+function findJobReferenceInScope(allJobs, reference, options = {}, predicate = () => true) {
+  const scopedJobs = filterJobsForCurrentSession(allJobs, options);
+  const scopedMatch = findJobReference(scopedJobs, reference, predicate);
+  if (scopedMatch || !reference || !getCurrentSessionId(options)) {
+    return scopedMatch;
+  }
+  return findExactJobReference(allJobs.filter(predicate), reference);
+}
+
 export function buildSingleJobSnapshot(cwd, reference, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const jobs = sortJobsNewestFirst(listJobs(workspaceRoot));
-  let selected = findJobReference(jobs, reference);
+  let selected = findJobReferenceInScope(jobs, reference, options);
   let resolvedWorkspaceRoot = workspaceRoot;
 
   if (!selected && reference) {
@@ -279,14 +288,15 @@ export function buildSingleJobSnapshot(cwd, reference, options = {}) {
   };
 }
 
-export function resolveResultJob(cwd, reference) {
+export function resolveResultJob(cwd, reference, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
-  const localJobs = sortJobsNewestFirst(reference ? listJobs(workspaceRoot) : filterJobsForCurrentSession(listJobs(workspaceRoot)));
+  const allLocalJobs = sortJobsNewestFirst(listJobs(workspaceRoot));
+  const localJobs = reference ? allLocalJobs : filterJobsForCurrentSession(allLocalJobs, options);
   const isFinished = (job) => job.status === "completed" || job.status === "failed" || job.status === "cancelled";
   const isActive = (job) => job.status === "queued" || job.status === "running";
 
   if (reference) {
-    const localMatch = findJobReference(localJobs, reference);
+    const localMatch = findJobReferenceInScope(allLocalJobs, reference, options);
     if (localMatch) {
       if (isFinished(localMatch)) {
         return { workspaceRoot, job: localMatch };
@@ -330,7 +340,7 @@ export function resolveCancelableJob(cwd, reference, options = {}) {
   const isActive = (job) => job.status === "queued" || job.status === "running";
 
   if (reference) {
-    const localMatch = findJobReference(jobs, reference);
+    const localMatch = findJobReferenceInScope(jobs, reference, options);
     if (localMatch) {
       if (isActive(localMatch)) {
         return { workspaceRoot, job: localMatch };

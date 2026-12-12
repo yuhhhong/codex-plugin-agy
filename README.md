@@ -5,17 +5,20 @@ English | [简体中文](./README.zh-CN.md)
 Use your local Codex CLI from inside **Antigravity (AGY)** for code reviews, adversarial design reviews, or delegated coding tasks — originally ported from OpenAI's official [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) and continuously enhanced beyond a 1:1 port for Antigravity and real-world engineering workflows.
 
 > [!NOTE]
-> **Architecture & Quota Notice**: This plugin uses a pure `rules` + `skills` layout and **registers no custom/plugin agents (`agents/`)**. Everything runs directly in Antigravity's default main agent via local Codex CLI, avoiding extra subagent forwarding token overhead and always staying on the default main-agent rate (while Google has since reverted the 4× custom/plugin agent quota multiplier introduced in `agy 1.5.17+` — see [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890) — running in the default main agent keeps the plugin insulated from similar policy changes). When upgrading from `v1.1.0` or earlier, `git pull` or re-running the installer automatically removes the legacy `agents/` directory.
+> **Architecture & Quota Notice**: This plugin uses a `rules` + `skills` + `hooks.json` layout and **registers no custom/plugin agents (`agents/`)**. Everything runs directly in Antigravity's default main agent via local Codex CLI, avoiding extra subagent forwarding token overhead and always staying on the default main-agent rate (while Google has since reverted the 4× custom/plugin agent quota multiplier introduced in `agy 1.5.17+` — see [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890) — running in the default main agent keeps the plugin insulated from similar policy changes). When upgrading from `v1.1.0` or earlier, `git pull` or re-running the installer automatically removes the legacy `agents/` directory.
 
-## What You Get
+## Feature Overview
 
-- **`codex-review`** skill for standard read-only Codex code review (working tree or branch diff)
-- **`codex-adversarial-review`** skill for steerable challenge reviews questioning design choices, tradeoffs, and failure modes
-- **`codex-rescue`** skill to delegate investigations, fixes, or follow-up work directly to Codex
-- **`codex-jobs`** skill (`status`, `result`, `cancel`, `stop-broker`) to track and manage background Codex runs
-- **`codex-setup`** skill to check local Codex CLI availability and authentication
-- **`gpt-5-4-prompting`** skill + reference library for structured Codex / GPT-5.4 prompting
-- Shared `codex app-server` broker with automatic idle shutdown and detached background workers for both `review` and `task` runs
+| Feature | What it does | How to trigger in chat (Skill) | CLI command / Activation |
+| :--- | :--- | :--- | :--- |
+| **Standard Code Review** | Read-only review of uncommitted changes or a branch diff; reports findings without auto-editing | "Run a Codex review on my changes / against main" (`codex-review`) | `review --wait` / `review --background --base main` |
+| **Adversarial Review** | Challenge review questioning design choices, concurrency, rollback safety, and failure modes with custom focus | "Run an adversarial Codex review on concurrency and rollback" (`codex-adversarial-review`) | `adversarial-review --wait "<focus>"` |
+| **Stop Review Gate** | Automatically runs a read-only Codex check before Antigravity finishes a code-editing turn and loops back on material defects (skips pure chat & manual reviews) | "Enable / disable the Codex stop review gate for this repo" (`codex-setup`) | `setup --enable-review-gate` / `setup --disable-review-gate` (opt-in per workspace) |
+| **Task Delegation & Resume** | Delegate debugging, root-cause diagnosis, fixes, or implementation directly to Codex (foreground, background, resume, or cross-repo) | "Ask Codex to investigate/fix…" / "Continue the last Codex task" (`codex-rescue`) | `task --write "<prompt>"` / `--background` / `--resume-last` |
+| **Background Jobs & Broker** | Track progress, wait for completion, fetch full reports, cancel jobs, or shut down the shared `app-server` broker | "Check Codex job status / get result / cancel job / stop broker" (`codex-jobs`) | `status` / `result [id]` / `cancel [id]` / `stop-broker` |
+| **Environment Setup** | Checks Node, Codex CLI, `app-server`, and login status; offers installation when missing | "Check my Codex setup" (`codex-setup`) | `setup` |
+
+> **Built-in capabilities (automatic)**: Multi-repo / Git worktree support (`--add-dir` / `--cwd`), per-conversation session isolation across parallel chats (`--session-id`), built-in `gpt-prompting` reference, shared `codex app-server` broker (30-minute idle shutdown), and detached background workers (`review-worker` / `task-worker`).
 
 ## Requirements
 
@@ -96,6 +99,8 @@ Ask Antigravity to check Codex setup (triggers `codex-setup`), or run:
 
 ```bash
 node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs setup
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs setup --enable-review-gate
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs setup --disable-review-gate
 ```
 
 If Codex is installed but not logged in yet, run `codex login` in your terminal.
@@ -148,9 +153,9 @@ Completed tasks also print `codex resume <session-id>` so you can continue the t
 
 This project started as a port of `openai/codex-plugin-cc` and evolves independently for Antigravity and practical development workflows:
 
-1. **Native Antigravity Plugin Layout**: Uses root `plugin.json`, `rules/AGENTS.md`, and `skills/*/SKILL.md` (with no custom/plugin `agents/`), persisting state under `~/.gemini/config/plugin-data/codex-plugin-agy/state` with no Claude-specific paths or env vars.
+1. **Native Antigravity Plugin Layout**: Uses root `plugin.json`, `hooks.json`, `rules/AGENTS.md`, and `skills/*/SKILL.md` (with no custom/plugin `agents/`), persisting state under `~/.gemini/config/plugin-data/codex-plugin-agy/state` with no Claude-specific paths or env vars.
 2. **Runtime & Job Management Enhancements**: Adds unified detached background workers for both tasks and reviews (`task-worker` / `review-worker`), automatic idle broker shutdown with `stop-broker`, and cross-workspace job tracking.
-3. **Ongoing Workflow Extensions & Trimming**: Omits Claude-specific features (`transfer` and Claude `hooks.json`) while adding Antigravity-focused improvements such as multi-repository and Git worktree support.
+3. **Ongoing Workflow Extensions & Trimming**: Uses rule/skill-level `--session-id <Conversation ID>` pass-through for zero-hook session isolation, native Antigravity `hooks.json` for an opt-in per-workspace `Stop` review gate, omits Claude-specific features (`transfer`), and adds Antigravity-focused improvements such as multi-repository and Git worktree support.
 
 For complete flags, refer to `node scripts/codex-companion.mjs --help` and `skills/*/SKILL.md`. For version-by-version additions and fixes, see [CHANGELOG.md](./CHANGELOG.md) or [GitHub Releases](https://github.com/yuhhhong/codex-plugin-agy/releases).
 

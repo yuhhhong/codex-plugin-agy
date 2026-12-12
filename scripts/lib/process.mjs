@@ -16,7 +16,7 @@ export function runCommand(command, args = [], options = {}) {
   return {
     command,
     args,
-    status: result.status ?? 0,
+    status: result.status ?? null,
     signal: result.signal ?? null,
     stdout: result.stdout ?? "",
     stderr: result.stderr ?? "",
@@ -29,7 +29,7 @@ export function runCommandChecked(command, args = [], options = {}) {
   if (result.error) {
     throw result.error;
   }
-  if (result.status !== 0) {
+  if (result.status !== 0 || result.signal) {
     throw new Error(formatCommandFailure(result));
   }
   return result;
@@ -43,8 +43,9 @@ export function binaryAvailable(command, versionArgs = ["--version"], options = 
   if (result.error) {
     return { available: false, detail: result.error.message };
   }
-  if (result.status !== 0) {
-    const detail = result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`;
+  if (result.status !== 0 || result.signal) {
+    const fallback = result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
+    const detail = result.stderr.trim() || result.stdout.trim() || fallback;
     return { available: false, detail };
   }
   return { available: true, detail: result.stdout.trim() || result.stderr.trim() || "ok" };

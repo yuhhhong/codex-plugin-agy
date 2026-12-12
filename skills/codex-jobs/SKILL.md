@@ -9,6 +9,8 @@ Manage background and completed Codex jobs through the shared companion runtime.
 
 Companion script: `~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs` (fallback relative path: [codex-companion.mjs](../../scripts/codex-companion.mjs)).
 
+When your system context provides a `Conversation ID`, pass `--session-id <Conversation ID>` before the subcommand (`status`, `result`, `cancel`) so job lists and default lookups stay scoped to the current conversation.
+
 ## `status`
 
 ```bash

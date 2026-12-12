@@ -1,0 +1,302 @@
+#!/usr/bin/env node
+// Antigravity Stop Hook：当项目开启 stopReviewGate 时，自动调用 Codex 审查未提交改动，存在实质缺陷则拦截并要求修复。
+
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+import { getCodexAvailability, parseStructuredOutput, readOutputSchema, runAppServerTurn } from "./lib/codex.mjs";
+import { collectReviewContext, ensureGitRepository, getWorkingTreeState } from "./lib/git.mjs";
+import { interpolateTemplate, loadPromptTemplate } from "./lib/prompts.mjs";
+import { getConfig, listJobs } from "./lib/state.mjs";
+import {
+  computeWorkingTreeFingerprint,
+  formatStopGateReason,
+  inspectCurrentTurnTranscript,
+  loadConversationStopGateState,
+  saveConversationStopGateState
+} from "./lib/stop-gate.mjs";
+import { resolveWorkspaceRoot } from "./lib/workspace.mjs";
+
+const ROOT_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+const REVIEW_SCHEMA = path.join(ROOT_DIR, "schemas", "review-output.schema.json");
+const DEFAULT_MAX_BLOCKS = 2;
+const ALLOW_RESULT = { decision: "allow" };
+
+function resolveMaxBlocks(env = process.env) {
+  const parsed = Number(env.CODEX_COMPANION_STOP_GATE_MAX_BLOCKS);
+  if (Number.isFinite(parsed) && parsed >= 1) {
+    return Math.floor(parsed);
+  }
+  return DEFAULT_MAX_BLOCKS;
+}
+
+function resolveHookCwd(payload) {
+  if (typeof payload?.cwd === "string" && payload.cwd.trim()) {
+    return payload.cwd.trim();
+  }
+  if (Array.isArray(payload?.workspacePaths) && typeof payload.workspacePaths[0] === "string" && payload.workspacePaths[0].trim()) {
+    return payload.workspacePaths[0].trim();
+  }
+  return process.cwd();
+}
+
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+function resolveDirectoryForPath(targetPath, baseCwd) {
+  const resolved = path.resolve(baseCwd, targetPath);
+  try {
+    const stat = fs.lstatSync(resolved);
+    return stat.isDirectory() ? resolved : path.dirname(resolved);
+  } catch {
+    return path.extname(resolved) ? path.dirname(resolved) : resolved;
+  }
+}
+
+function collectCandidateDirs(payload, editedPaths = []) {
+  const baseCwd = resolveHookCwd(payload);
+  const dirs = [];
+  const seen = new Set();
+
+  function addDir(candidate) {
+    if (typeof candidate !== "string" || !candidate.trim()) {
+      return;
+    }
+    const normalized = path.resolve(baseCwd, candidate.trim());
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      dirs.push(normalized);
+    }
+  }
+
+  for (const editedPath of editedPaths) {
+    if (typeof editedPath === "string" && editedPath.trim()) {
+      addDir(resolveDirectoryForPath(editedPath.trim(), baseCwd));
+    }
+  }
+  addDir(baseCwd);
+  if (Array.isArray(payload?.workspacePaths)) {
+    for (const workspacePath of payload.workspacePaths) {
+      addDir(workspacePath);
+    }
+  }
+  return dirs;
+}
+
+function hasBlockingActiveJob(workspaceRoot, conversationId, listJobsFn, isProcessAliveFn) {
+  const jobs = listJobsFn(workspaceRoot);
+  return jobs.some((job) => {
+    if (job?.status !== "queued" && job?.status !== "running") {
+      return false;
+    }
+    if (!isProcessAliveFn(job.pid)) {
+      return false;
+    }
+    if (job.write === true) {
+      return true;
+    }
+    if (conversationId && job.sessionId === conversationId) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function buildStopGatePrompt(context, lastUserInput) {
+  const template = loadPromptTemplate(ROOT_DIR, "stop-review-gate");
+  return interpolateTemplate(template, {
+    TARGET_LABEL: context.target.label,
+    USER_REQUEST: String(lastUserInput ?? "").trim() || "(not provided)",
+    REVIEW_COLLECTION_GUIDANCE: context.collectionGuidance,
+    REVIEW_INPUT: context.content
+  });
+}
+
+export async function evaluateStopReviewGateHook(payload, deps = {}) {
+  if (!payload || typeof payload !== "object") {
+    return ALLOW_RESULT;
+  }
+
+  const env = deps.env ?? process.env;
+  const getConfigFn = deps.getConfig ?? getConfig;
+  const listJobsFn = deps.listJobs ?? listJobs;
+  const isProcessAliveFn = deps.isProcessAlive ?? isProcessAlive;
+  const resolveWorkspaceRootFn = deps.resolveWorkspaceRoot ?? resolveWorkspaceRoot;
+  const ensureGitRepositoryFn = deps.ensureGitRepository ?? ensureGitRepository;
+  const getWorkingTreeStateFn = deps.getWorkingTreeState ?? getWorkingTreeState;
+  const inspectTranscriptFn = deps.inspectCurrentTurnTranscript ?? inspectCurrentTurnTranscript;
+  const computeFingerprintFn = deps.computeWorkingTreeFingerprint ?? computeWorkingTreeFingerprint;
+  const loadConversationStateFn = deps.loadConversationStopGateState ?? loadConversationStopGateState;
+  const saveConversationStateFn = deps.saveConversationStopGateState ?? saveConversationStopGateState;
+  const getCodexAvailabilityFn = deps.getCodexAvailability ?? getCodexAvailability;
+  const collectReviewContextFn = deps.collectReviewContext ?? collectReviewContext;
+  const runReviewTurnFn = deps.runAppServerTurn ?? runAppServerTurn;
+
+  if (payload.terminationReason && payload.terminationReason !== "NO_TOOL_CALL") {
+    return ALLOW_RESULT;
+  }
+  if (payload.fullyIdle === false) {
+    return ALLOW_RESULT;
+  }
+
+  const baseCwd = resolveHookCwd(payload);
+  const turnOverview = inspectTranscriptFn(payload.transcriptPath, null, { defaultCwd: baseCwd });
+  if (!turnOverview?.available || !turnOverview.hasWorkspaceEdits) {
+    return ALLOW_RESULT;
+  }
+
+  const candidateDirs = collectCandidateDirs(payload, turnOverview.editedPaths);
+  const visitedWorkspaces = new Set();
+  const targets = [];
+
+  for (const dir of candidateDirs) {
+    const workspaceRoot = resolveWorkspaceRootFn(dir);
+    if (visitedWorkspaces.has(workspaceRoot)) {
+      continue;
+    }
+    visitedWorkspaces.add(workspaceRoot);
+
+    if (!getConfigFn(workspaceRoot)?.stopReviewGate) {
+      continue;
+    }
+
+    let repoRoot;
+    try {
+      repoRoot = ensureGitRepositoryFn(workspaceRoot);
+    } catch {
+      continue;
+    }
+
+    const workingTreeState = getWorkingTreeStateFn(repoRoot);
+    if (!workingTreeState?.isDirty) {
+      continue;
+    }
+
+    const repoTurnSummary = inspectTranscriptFn(payload.transcriptPath, repoRoot, { defaultCwd: baseCwd });
+    if (!repoTurnSummary?.available || repoTurnSummary.endedWithManualReview || !repoTurnSummary.hasWorkspaceEdits) {
+      continue;
+    }
+
+    targets.push({ workspaceRoot, repoRoot, workingTreeState });
+  }
+
+  if (targets.length === 0) {
+    return ALLOW_RESULT;
+  }
+
+  const conversationId = String(payload.conversationId ?? "").trim();
+  const conversationKey = conversationId || "default";
+  const continuationActive = payload.continuationActive === true;
+  const maxBlocks = resolveMaxBlocks(env);
+  const blockingReasons = [];
+
+  for (const { workspaceRoot, repoRoot, workingTreeState } of targets) {
+    const fingerprint = computeFingerprintFn(repoRoot, workingTreeState);
+    const previous = loadConversationStateFn(workspaceRoot, conversationKey) ?? {};
+    const currentBlocks = continuationActive ? Number(previous.consecutiveBlocks ?? 0) : 0;
+
+    if (fingerprint !== null && previous.lastReviewedFingerprint === fingerprint) {
+      continue;
+    }
+    if (continuationActive && currentBlocks >= maxBlocks) {
+      continue;
+    }
+    if (hasBlockingActiveJob(workspaceRoot, conversationId, listJobsFn, isProcessAliveFn)) {
+      continue;
+    }
+    if (!getCodexAvailabilityFn(repoRoot)?.available) {
+      continue;
+    }
+
+    let result;
+    try {
+      const target = { mode: "working-tree", label: "working tree diff", explicit: true };
+      const context = collectReviewContextFn(repoRoot, target);
+      const prompt = buildStopGatePrompt(context, payload.lastUserInput);
+      result = await runReviewTurnFn(repoRoot, {
+        prompt,
+        sandbox: "read-only",
+        outputSchema: readOutputSchema(REVIEW_SCHEMA)
+      });
+    } catch (error) {
+      process.stderr.write(`[codex-stop-gate] ${repoRoot}: ${error instanceof Error ? error.message : String(error)}\n`);
+      continue;
+    }
+
+    const parsed = parseStructuredOutput(result?.finalMessage ?? "", {
+      status: result?.status ?? 1,
+      failureMessage: result?.error?.message ?? result?.stderr ?? ""
+    });
+    if ((result?.status ?? 1) !== 0 || !parsed.parsed) {
+      continue;
+    }
+
+    const review = parsed.parsed;
+    const shouldBlock = review.verdict === "needs-attention" && Array.isArray(review.findings) && review.findings.length > 0;
+
+    saveConversationStateFn(workspaceRoot, conversationKey, {
+      lastReviewedFingerprint: fingerprint,
+      consecutiveBlocks: shouldBlock ? currentBlocks + 1 : 0,
+      updatedAt: new Date().toISOString()
+    });
+
+    if (shouldBlock) {
+      const reason = formatStopGateReason(review);
+      blockingReasons.push(targets.length > 1 ? `[Workspace: ${repoRoot}]\n${reason}` : reason);
+    }
+  }
+
+  if (blockingReasons.length > 0) {
+    return {
+      decision: "continue",
+      reason: blockingReasons.join("\n\n---\n\n")
+    };
+  }
+
+  return ALLOW_RESULT;
+}
+
+async function main() {
+  const rawInput = fs.readFileSync(0, "utf8").trim();
+  if (!rawInput) {
+    process.stdout.write(`${JSON.stringify(ALLOW_RESULT)}\n`);
+    return;
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(rawInput);
+  } catch {
+    process.stdout.write(`${JSON.stringify(ALLOW_RESULT)}\n`);
+    return;
+  }
+
+  const result = await evaluateStopReviewGateHook(payload);
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+}
+
+function resolveEntryPath(targetPath) {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+if (process.argv[1] && resolveEntryPath(process.argv[1]) === resolveEntryPath(fileURLToPath(import.meta.url))) {
+  main().catch((error) => {
+    process.stderr.write(`[codex-stop-gate] ${error instanceof Error ? error.message : String(error)}\n`);
+    process.stdout.write(`${JSON.stringify(ALLOW_RESULT)}\n`);
+  });
+}

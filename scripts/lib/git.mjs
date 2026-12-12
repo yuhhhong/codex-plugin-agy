@@ -119,10 +119,14 @@ export function getCurrentBranch(cwd) {
   return gitChecked(cwd, ["branch", "--show-current"]).stdout.trim() || "HEAD";
 }
 
+function splitNullSeparatedPaths(output) {
+  return String(output ?? "").split("\0").filter(Boolean);
+}
+
 export function getWorkingTreeState(cwd) {
-  const staged = gitChecked(cwd, ["diff", "--cached", "--name-only"]).stdout.trim().split("\n").filter(Boolean);
-  const unstaged = gitChecked(cwd, ["diff", "--name-only"]).stdout.trim().split("\n").filter(Boolean);
-  const untracked = gitChecked(cwd, ["ls-files", "--others", "--exclude-standard"]).stdout.trim().split("\n").filter(Boolean);
+  const staged = splitNullSeparatedPaths(gitChecked(cwd, ["diff", "--cached", "--name-only", "-z"]).stdout);
+  const unstaged = splitNullSeparatedPaths(gitChecked(cwd, ["diff", "--name-only", "-z"]).stdout);
+  const untracked = splitNullSeparatedPaths(gitChecked(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout);
 
   return {
     staged,
@@ -133,11 +137,11 @@ export function getWorkingTreeState(cwd) {
 }
 
 export function resolveReviewTarget(cwd, options = {}) {
-  ensureGitRepository(cwd);
+  const repoRoot = ensureGitRepository(cwd);
 
   const requestedScope = options.scope ?? "auto";
   const baseRef = options.base ?? null;
-  const state = getWorkingTreeState(cwd);
+  const state = getWorkingTreeState(repoRoot);
   const supportedScopes = new Set(["auto", "working-tree", "branch"]);
 
   if (baseRef) {
@@ -164,7 +168,7 @@ export function resolveReviewTarget(cwd, options = {}) {
   }
 
   if (requestedScope === "branch") {
-    const detectedBase = detectDefaultBranch(cwd);
+    const detectedBase = detectDefaultBranch(repoRoot);
     return {
       mode: "branch",
       label: `branch diff against ${detectedBase}`,
@@ -181,7 +185,7 @@ export function resolveReviewTarget(cwd, options = {}) {
     };
   }
 
-  const detectedBase = detectDefaultBranch(cwd);
+  const detectedBase = detectDefaultBranch(repoRoot);
   return {
     mode: "branch",
     label: `branch diff against ${detectedBase}`,
@@ -198,9 +202,18 @@ function formatUntrackedFile(cwd, relativePath) {
   const absolutePath = path.join(cwd, relativePath);
   let stat;
   try {
-    stat = fs.statSync(absolutePath);
+    stat = fs.lstatSync(absolutePath);
   } catch {
     return `### ${relativePath}\n(skipped: broken symlink or unreadable file)`;
+  }
+  if (stat.isSymbolicLink()) {
+    let target = "";
+    try {
+      target = fs.readlinkSync(absolutePath);
+    } catch {
+      target = "";
+    }
+    return `### ${relativePath}\n(skipped: symbolic link${target ? ` -> ${target}` : ""})`;
   }
   if (stat.isDirectory()) {
     return `### ${relativePath}\n(skipped: directory)`;

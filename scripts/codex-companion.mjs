@@ -7,7 +7,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { parseArgs, splitRawArgumentString } from "./lib/args.mjs";
+import { parseArgs } from "./lib/args.mjs";
 import {
   clearBrokerSession,
   loadBrokerSession,
@@ -36,6 +36,7 @@ import {
   getConfig,
   listJobs,
   setConfig,
+  updateState,
   upsertJob,
   writeJobFile
 } from "./lib/state.mjs";
@@ -132,19 +133,8 @@ function normalizeReasoningEffort(effort) {
   return normalized;
 }
 
-function normalizeArgv(argv) {
-  if (argv.length === 1) {
-    const [raw] = argv;
-    if (!raw || !raw.trim()) {
-      return [];
-    }
-    return splitRawArgumentString(raw);
-  }
-  return argv;
-}
-
 function parseCommandInput(argv, config = {}) {
-  return parseArgs(normalizeArgv(argv), {
+  return parseArgs(argv, {
     ...config,
     aliasMap: {
       C: "cwd",
@@ -342,10 +332,11 @@ async function waitForSingleJobSnapshot(cwd, reference, options = {}) {
   const pollIntervalMs = Math.max(100, Number(options.pollIntervalMs) || DEFAULT_STATUS_POLL_INTERVAL_MS);
   const deadline = Date.now() + timeoutMs;
   let snapshot = buildSingleJobSnapshot(cwd, reference);
+  const resolvedJobId = snapshot.job.id;
 
   while (isActiveJobStatus(snapshot.job.status) && Date.now() < deadline) {
     await sleep(Math.min(pollIntervalMs, Math.max(0, deadline - Date.now())));
-    snapshot = buildSingleJobSnapshot(snapshot.workspaceRoot, reference);
+    snapshot = buildSingleJobSnapshot(snapshot.workspaceRoot, resolvedJobId);
   }
 
   return {
@@ -521,6 +512,7 @@ async function executeTaskRun(request) {
   const failureMessage = result.error?.message ?? result.stderr ?? "";
   const rendered = renderTaskResult(
     {
+      status: result.status,
       rawOutput,
       failureMessage,
       reasoningSummary: result.reasoningSummary
@@ -535,6 +527,7 @@ async function executeTaskRun(request) {
     status: result.status,
     threadId: result.threadId,
     rawOutput,
+    failureMessage,
     touchedFiles: result.touchedFiles,
     reasoningSummary: result.reasoningSummary
   };
@@ -545,7 +538,10 @@ async function executeTaskRun(request) {
     turnId: result.turnId,
     payload,
     rendered,
-    summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${taskMetadata.title} finished.`)),
+    summary:
+      result.status !== 0
+        ? firstMeaningfulLine(failureMessage, firstMeaningfulLine(rawOutput, `${taskMetadata.title} failed.`))
+        : firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${taskMetadata.title} finished.`)),
     jobTitle: taskMetadata.title,
     jobClass: "task",
     write: Boolean(request.write)
@@ -684,17 +680,51 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
   const { logFile } = createTrackedProgress(job);
   appendLogLine(logFile, "Queued for background execution.");
 
-  const child = spawnDetachedWorker(workerSubcommand, cwd, job.id);
   const queuedRecord = {
     ...job,
     status: "queued",
     phase: "queued",
-    pid: child.pid ?? null,
+    pid: null,
     logFile,
     request
   };
   writeJobFile(job.workspaceRoot, job.id, queuedRecord);
   upsertJob(job.workspaceRoot, queuedRecord);
+
+  let child;
+  try {
+    child = spawnDetachedWorker(workerSubcommand, cwd, job.id);
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    const completedAt = nowIso();
+    const failedRecord = {
+      ...queuedRecord,
+      status: "failed",
+      phase: "failed",
+      pid: null,
+      errorMessage,
+      completedAt
+    };
+    writeJobFile(job.workspaceRoot, job.id, failedRecord);
+    upsertJob(job.workspaceRoot, {
+      id: job.id,
+      status: "failed",
+      phase: "failed",
+      pid: null,
+      errorMessage,
+      completedAt
+    });
+    throw error;
+  }
+
+  if (child?.pid) {
+    updateState(job.workspaceRoot, (state) => {
+      const target = state.jobs.find((entry) => entry.id === job.id);
+      if (target && target.status === "queued" && !target.pid) {
+        target.pid = child.pid;
+      }
+    });
+  }
 
   return {
     payload: {
@@ -981,11 +1011,13 @@ function handleTaskResumeCandidate(argv) {
   const workspaceRoot = resolveCommandWorkspace(options);
   const sessionId = getCurrentSessionId();
   const jobs = filterJobsForCurrentSession(sortJobsNewestFirst(listJobs(workspaceRoot)));
-  const candidate = findLatestResumableTaskJob(jobs);
+  const activeTask = jobs.find((job) => job.jobClass === "task" && isActiveJobStatus(job.status)) ?? null;
+  const candidate = activeTask ? null : findLatestResumableTaskJob(jobs);
 
   const payload = {
     available: Boolean(candidate),
     sessionId,
+    blockedByActiveJobId: activeTask?.id ?? null,
     candidate:
       candidate == null
         ? null
@@ -1000,9 +1032,11 @@ function handleTaskResumeCandidate(argv) {
           }
   };
 
-  const rendered = candidate
-    ? `Resumable task found: ${candidate.id} (${candidate.status}).\n`
-    : "No resumable task found for this session.\n";
+  const rendered = activeTask
+    ? `Task ${activeTask.id} is still ${activeTask.status}. Check codex-jobs (status) before continuing it.\n`
+    : candidate
+      ? `Resumable task found: ${candidate.id} (${candidate.status}).\n`
+      : "No resumable task found for this session.\n";
   outputCommandResult(payload, rendered, options.json);
 }
 
@@ -1067,8 +1101,48 @@ async function handleCancel(argv) {
   outputCommandResult(payload, renderCancelReport(nextJob), options.json);
 }
 
+function extractGlobalSessionId(rawArgv) {
+  const remaining = [];
+  let sessionId = null;
+  let passthrough = false;
+
+  for (let index = 0; index < rawArgv.length; index += 1) {
+    const token = rawArgv[index];
+    if (passthrough) {
+      remaining.push(token);
+      continue;
+    }
+    if (token === "--") {
+      passthrough = true;
+      remaining.push(token);
+      continue;
+    }
+    if (token === "--session-id") {
+      const nextValue = rawArgv[index + 1];
+      if (nextValue === undefined) {
+        throw new Error("Missing value for --session-id");
+      }
+      sessionId = nextValue.trim() || null;
+      index += 1;
+      continue;
+    }
+    if (token.startsWith("--session-id=")) {
+      sessionId = token.slice("--session-id=".length).trim() || null;
+      continue;
+    }
+    remaining.push(token);
+  }
+
+  return { sessionId, argv: remaining };
+}
+
 async function main() {
-  const [subcommand, ...argv] = process.argv.slice(2);
+  const { sessionId, argv: normalizedArgv } = extractGlobalSessionId(process.argv.slice(2));
+  if (sessionId) {
+    process.env[SESSION_ID_ENV] = sessionId;
+  }
+
+  const [subcommand, ...argv] = normalizedArgv;
   if (!subcommand || subcommand === "help" || subcommand === "--help") {
     printUsage();
     return;

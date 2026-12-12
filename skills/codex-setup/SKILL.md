@@ -1,6 +1,6 @@
 ---
 name: codex-setup
-description: Check whether the local Codex CLI, app-server runtime, and authentication are ready, and offer to install Codex if missing. Use when the user asks to check Codex setup, configure the Codex plugin, or troubleshoot Codex availability.
+description: Check whether the local Codex CLI, app-server runtime, and authentication are ready, toggle the per-workspace Codex stop review gate, and offer to install Codex if missing. Use when the user asks to check Codex setup, enable or disable the automatic stop review gate, configure the Codex plugin, or troubleshoot Codex availability.
 ---
 
 # Codex Setup
@@ -12,6 +12,20 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs setup
 ```
 
 (Fallback relative path if not symlinked globally: [codex-companion.mjs](../../scripts/codex-companion.mjs).)
+
+## Toggle Stop Review Gate (per workspace)
+
+When the user asks to enable or disable the automatic stop-time Codex review gate for the current workspace (or another directory via `--cwd <dir>`), pass the corresponding flag to `setup`:
+
+```bash
+# Enable automatic Codex review gate on Stop for this workspace
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs setup --enable-review-gate [--cwd <dir>] --json
+
+# Disable automatic Codex review gate on Stop for this workspace
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs setup --disable-review-gate [--cwd <dir>] --json
+```
+
+The setting persists in the workspace's plugin state (`stopReviewGate`, disabled by default) and takes effect immediately without restarting Antigravity.
 
 If the result says Codex is unavailable (`codex.available === false`) and npm is available (`npm.available === true`):
 - Use `ask_question` exactly once to ask whether to install Codex now.

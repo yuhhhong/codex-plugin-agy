@@ -27,6 +27,7 @@
  *   activeSubagentTurns: Set<string>,
  *   completionTimer: ReturnType<typeof setTimeout> | null,
  *   lastAgentMessage: string,
+ *   finalAnswerMessage: string,
  *   reviewText: string,
  *   reasoningSummary: string[],
  *   error: unknown,
@@ -347,6 +348,7 @@ function createTurnCaptureState(threadId, options = {}) {
     activeSubagentTurns: new Set(),
     completionTimer: null,
     lastAgentMessage: "",
+    finalAnswerMessage: "",
     reviewText: "",
     reasoningSummary: [],
     error: null,
@@ -448,6 +450,9 @@ function recordItem(state, item, lifecycle, threadId = null) {
     if (item.text) {
       if (!threadId || threadId === state.threadId) {
         state.lastAgentMessage = item.text;
+        if (item.phase !== "commentary") {
+          state.finalAnswerMessage = item.text;
+        }
         if (lifecycle === "completed" && item.phase === "final_answer") {
           state.finalAnswerSeen = true;
           scheduleInferredCompletion(state);
@@ -1051,11 +1056,17 @@ export async function runAppServerTurn(cwd, options = {}) {
       { onProgress: options.onProgress }
     );
 
+    const status = buildResultStatus(turnState);
+    const finalMessage =
+      status === 0
+        ? turnState.finalAnswerMessage || turnState.lastAgentMessage
+        : turnState.finalAnswerMessage || "";
+
     return {
-      status: buildResultStatus(turnState),
+      status,
       threadId,
       turnId: turnState.turnId,
-      finalMessage: turnState.lastAgentMessage,
+      finalMessage,
       reasoningSummary: turnState.reasoningSummary,
       turn: turnState.finalTurn,
       error: turnState.error,

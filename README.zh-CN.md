@@ -5,7 +5,20 @@
 将 OpenAI 官方 Claude Code 插件 [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) 移植为原生 **Antigravity (AGY) Plugin**，并面向 Antigravity 与日常工程场景持续进行独立增强（而非纯 1:1 搬运），复用本机 `codex app-server`、共享 broker 与后台异步任务队列，将本机 Codex 作为独立的代码审查与任务执行引擎使用。
 
 > [!NOTE]
-> **架构与配额说明**：本插件采用纯 `rules` + `skills` 架构，**不注册任何自定义/插件 Agent（`agents/`）**，所有操作均在 Antigravity 默认主代理中直接调用本机 Codex CLI。一方面减少中间转发的额外 token 开销，另一方面始终按默认主代理标准费率运行（此前 `agy 1.5.17+` 对自定义/插件 Agent 施加的 4× 配额倍率虽已由官方回滚，见 [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890)，但采用默认主代理仍可避免同类策略变动带来的影响）。从 `v1.1.0` 及更早版本升级时，`git pull` 或重新运行安装脚本会自动移除旧版 `agents/` 目录。
+> **架构与配额说明**：本插件采用 `rules` + `skills` + `hooks.json` 架构，**不注册任何自定义/插件 Agent（`agents/`）**，所有操作均在 Antigravity 默认主代理中直接调用本机 Codex CLI。一方面减少中间转发的额外 token 开销，另一方面始终按默认主代理标准费率运行（此前 `agy 1.5.17+` 对自定义/插件 Agent 施加的 4× 配额倍率虽已由官方回滚，见 [antigravity-cli#1890](https://github.com/google-antigravity/antigravity-cli/issues/1890)，但采用默认主代理仍可避免同类策略变动带来的影响）。从 `v1.1.0` 及更早版本升级时，`git pull` 或重新运行安装脚本会自动移除旧版 `agents/` 目录。
+
+## 功能一览
+
+| 功能 | 做什么用 | 对话中怎么触发（技能） | 对应 CLI 命令 / 启用方式 |
+| :--- | :--- | :--- | :--- |
+| **标准代码审查** | 只读审查当前未提交改动或分支 diff，只输出问题不自动改代码 | “用 Codex 审查当前改动 / 对比 main 分支做 review”（`codex-review`） | `review --wait` / `review --background --base main` |
+| **对抗式审查** | 专门挑战设计假设、并发竞态、回滚安全与边界失效，支持自定义关注点 | “用 Codex 对抗式审查并发与回滚路径”（`codex-adversarial-review`） | `adversarial-review --wait "<关注点>"` |
+| **Stop 自动审查门禁** | Antigravity 实际修改仓库代码准备结束时自动跑只读 Codex 验收，有实质缺陷则打回自动修复（自动跳过纯聊天与手动审查） | “在这个项目开启 / 关闭 Codex 自动审查门禁”（`codex-setup`） | `setup --enable-review-gate` / `setup --disable-review-gate`（按项目默认关闭） |
+| **任务委派与续跑** | 把排障、根因分析、修 Bug 或实现直接交给 Codex，支持前台/后台、续跑与跨仓联动 | “交给 Codex 排查/修复…” / “让 Codex 接着上次继续”（`codex-rescue`） | `task --write "<任务>"` / `--background` / `--resume-last` |
+| **后台任务与 Broker 管理** | 查进度、等待完成、取完整报告、取消任务、手动释放共享 `app-server` | “查 Codex 任务状态 / 获取结果 / 取消任务 / 停止 broker”（`codex-jobs`） | `status` / `result [id]` / `cancel [id]` / `stop-broker` |
+| **环境检查与安装引导** | 检查 Node、Codex CLI、`app-server` 与登录状态，缺失时引导安装 | “检查 Codex 环境配置”（`codex-setup`） | `setup` |
+
+> **内置特性（无需手动触发）**：支持多仓库 / Git Worktree 联动（`--add-dir` / `--cwd`）、同工作区多对话窗口自动会话隔离（透传 `--session-id`）、内置 `gpt-prompting` 提示词参考，以及共享 `codex app-server` broker（30 分钟空闲自动退出）与后台 detached worker。
 
 ## 前置条件
 
@@ -77,21 +90,19 @@ agy plugin install .
 
 ## 插件组成
 
-- **核心运行时（`scripts/`）**：复用上游 `app-server-broker.mjs`、`codex-companion.mjs` 及 `scripts/lib/` 全部协议与任务管理引擎；状态默认持久化至 `~/.gemini/config/plugin-data/codex-plugin-agy/state`（支持通过 `CODEX_COMPANION_STATE_DIR` 或 `PLUGIN_DATA` 覆盖）。
-- **常驻规则（`rules/AGENTS.md`）**：定义 Codex 调度入口与结果处理铁律（包括审查结束后严禁自动改代码、保留精确路径与行号、不静默顶替失败任务）。
-- **技能（`skills/`）**：
-  - `codex-setup`：环境探活、安装引导与登录状态检查
-  - `codex-review`：调用 Codex 内置 reviewer 执行标准只读审查（支持前台/后台）
-  - `codex-adversarial-review`：对抗式设计与风险审查（支持自定义 focus、前台/后台）
-  - `codex-rescue`：检查续跑候选并直接通过 `codex-companion.mjs task` 委派排障、修复与实现任务
-  - `codex-jobs`：统一管理后台任务队列（`status` / `result` / `cancel` / `stop-broker`）
-  - `gpt-5-4-prompting`：面向 Codex / GPT-5.4 的结构化提示词工程参考
+- **生命周期 Hooks（`hooks.json`）**：
+  - **`Stop`（自动审查门禁，按项目默认关闭）**：通过 `setup --enable-review-gate` 为指定项目开启后，在 Antigravity 实际修改仓库代码并准备结束本轮时自动调用只读 Codex 审查未提交改动；发现实质缺陷则拦住并交由 Antigravity 自动修复。内置当前轮次 transcript 过滤（跳过纯聊天、只读检查与手动 `codex-review`）、改动指纹去重与连续拦截上限。
+- **核心运行时（`scripts/`）**：复用上游 `app-server-broker.mjs`、`codex-companion.mjs` 及 `scripts/lib/` 全部协议与任务管理引擎；通过规则与技能透传 `--session-id <Conversation ID>` 实现同工作区多对话任务隔离；状态默认持久化至 `~/.gemini/config/plugin-data/codex-plugin-agy/state`（支持通过 `CODEX_COMPANION_STATE_DIR` 覆盖）。
+- **常驻规则（`rules/AGENTS.md`）**：定义 Codex 调度入口、多对话 `--session-id` 透传规范与结果处理铁律（包括手动审查结束后严禁自动改代码、保留精确路径与行号、不静默顶替失败任务，以及 `Stop` 自动审查门禁的修复流程豁免）。
+- **技能目录（`skills/`）**：提供 `codex-setup`、`codex-review`、`codex-adversarial-review`、`codex-rescue`、`codex-jobs` 与 `gpt-prompting` 6 个按需加载技能（用法详见上方「功能一览」）。
 
 ## CLI 常用命令
 
 ```bash
-# 环境探活
+# 环境探活与按项目开关 Stop 自动审查门禁
 node scripts/codex-companion.mjs setup
+node scripts/codex-companion.mjs setup --enable-review-gate
+node scripts/codex-companion.mjs setup --disable-review-gate
 
 # 标准只读审查（前台 / 后台）
 node scripts/codex-companion.mjs review --wait
@@ -118,9 +129,9 @@ node scripts/codex-companion.mjs stop-broker
 
 本项目源于 `openai/codex-plugin-cc` 移植，但会围绕 Antigravity 与实际开发工作流持续独立演进，主要差异方向包括：
 
-1. **原生 Antigravity 插件结构**：采用根目录 `plugin.json`、`rules/AGENTS.md` 与 `skills/*/SKILL.md`（不注册自定义/插件 `agents/`），状态目录默认持久化至 `~/.gemini/config/plugin-data/codex-plugin-agy/state`，无 Claude 专属目录或环境变量依赖。
+1. **原生 Antigravity 插件结构**：采用根目录 `plugin.json`、`hooks.json`、`rules/AGENTS.md` 与 `skills/*/SKILL.md`（不注册自定义/插件 `agents/`），状态目录默认持久化至 `~/.gemini/config/plugin-data/codex-plugin-agy/state`，无 Claude 专属目录或环境变量依赖。
 2. **运行时与任务管理改造**：支持审查与任务的统一后台 detached worker（`review-worker` / `task-worker`）、共享 broker 闲置自动回收（`stop-broker`）以及跨仓任务检索等运行时增强。
-3. **持续面向实战场景扩展与裁剪**：按 Antigravity 生态能力裁剪 Claude 专属特性（如 `transfer` 与 Claude `hooks.json`），并独立补齐多仓库 / Git Worktree 协作等实用能力。
+3. **持续面向实战场景扩展与裁剪**：通过规则/技能透传 `--session-id <Conversation ID>` 实现零 Hook 干扰的多对话会话隔离，基于 Antigravity 原生 `hooks.json` 提供按项目开关的 `Stop` 自动审查门禁，裁剪 Claude 专属特性（如 `transfer`），并独立补齐多仓库 / Git Worktree 协作等实用能力。
 
 完整参数请以 `node scripts/codex-companion.mjs --help` 及各 `skills/*/SKILL.md` 为准；历次新增特性与变更记录请查看 [CHANGELOG.md](./CHANGELOG.md) 或 [GitHub Releases](https://github.com/yuhhhong/codex-plugin-agy/releases)。
 

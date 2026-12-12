@@ -37,7 +37,7 @@ Run a Codex review through the shared built-in reviewer.
 - `codex-review` is native-review only. It does not support staged-only review, unstaged-only review, or extra focus text.
 - If the user needs custom review instructions or adversarial framing, use `codex-adversarial-review`.
 
-Companion script: `~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs` (fallback relative path: [codex-companion.mjs](../../scripts/codex-companion.mjs)).
+Companion script: `~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs` (fallback relative path: [codex-companion.mjs](../../scripts/codex-companion.mjs)). Pass `--session-id <Conversation ID>` before `review` when `Conversation ID` is available in your system context.
 
 ## Foreground flow
 

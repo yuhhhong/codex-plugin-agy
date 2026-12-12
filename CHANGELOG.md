@@ -2,6 +2,48 @@
 
 本文件记录 `codex-plugin-agy` 的重要版本变更。推送 `vX.Y.Z` Tag 后，GitHub Actions 会自动校验版本号一致性并提取对应版本章节发布为 GitHub Release。
 
+## [1.2.0] - 2026-12-12
+
+### 简体中文
+
+#### 新增
+- 新增 Antigravity 原生 `hooks.json` 与按项目开关的 `Stop` 自动审查门禁（`scripts/stop-review-gate-hook.mjs`、`scripts/lib/stop-gate.mjs`、`prompts/stop-review-gate.md`）：默认关闭，可通过 `setup --enable-review-gate` / `--disable-review-gate`（或自然语言调用 `codex-setup`）即时开关；基于本轮 `transcript.jsonl` 写入识别自动跳过纯聊天、只读检查与手动审查，支持多仓库工作区逐仓审查与异常隔离、按会话独立状态文件、改动指纹去重与连续拦截上限。
+- 为 `codex-companion.mjs` 新增全局 `--session-id <Conversation ID>` 参数，并在 `rules/AGENTS.md` 及各技能入口统一透传，实现同工作区多 Antigravity 对话窗口的零 Hook 会话隔离。
+- 在中英文 README 顶部新增「功能一览 / Feature Overview」表格，清晰列出核心功能、自然语言触发方式与对应 CLI 命令，并补充 `tests/` 定向单元测试套件（20 项用例）。
+
+#### 变更
+- 将技能 `gpt-5-4-prompting` 去版本号重命名为通用的 `gpt-prompting`（GPT 提示词优化），同步更新全部参考文档、规则、技能及 README 引用。
+- 状态根目录解析（`scripts/lib/state.mjs`）统一仅认 `CODEX_COMPANION_STATE_DIR` 或默认路径 `~/.gemini/config/plugin-data/codex-plugin-agy/state`，不再读取 Antigravity 宿主在不同进程间可能漂移的 `PLUGIN_DATA` 环境变量，确保终端 CLI、Agent 对话与 `Stop` Hook 始终共享同一份状态与开关配置。
+- `scripts/install.mjs` 将 `hooks.json` 纳入复制安装清单；中英文 README 补充说明官方已回滚自定义 Agent 4× 配额倍率。
+
+#### 修复
+- 修复 `codex-companion.mjs` 对单参数提示词执行二次分词导致类似 `task "解释 --write 参数"` 意外开启写权限或吞掉 Windows 反斜杠的问题。
+- 修复 `state.mjs` 并发更新可能覆盖配置或误删其他任务日志的问题：引入跨进程文件锁、临时文件原子替换，并确保 50 条任务裁剪上限始终保留所有 `queued` / `running` 活跃任务。
+- 修复后台任务先 `spawn` 再写请求导致的启动竞态（改为先持久化请求再拉起 worker），并使 `status --wait` 首次命中后固定按完整 `jobId` 轮询。
+- 修复 `status` / `result` / `cancel` 短前缀匹配跨会话越权问题（短前缀限定当前会话，仅完整 `jobId` 允许跨会话/跨仓查找），并使 `task-resume-candidate` 在当前会话存在活跃任务时不再返回误导性可续跑候选。
+- 修复 `git.mjs` 从子目录启动自动审查遗漏其他目录未跟踪文件、未跟踪符号链接可能读取仓库外文件内容，以及默认 `core.quotePath` 下中文未跟踪文件名指纹失效的问题。
+- 修复失败任务优先展示进度消息（commentary）遮盖真实报错、信号终止命令被误判为退出码 `0`，以及对 ephemeral 审查线程输出无效 `codex resume` 指令的问题。
+
+### English
+
+#### Added
+- Added native Antigravity `hooks.json` integration with an opt-in per-workspace `Stop` review gate (`scripts/stop-review-gate-hook.mjs`, `scripts/lib/stop-gate.mjs`, `prompts/stop-review-gate.md`), toggled live via `setup --enable-review-gate` / `--disable-review-gate` (or `codex-setup`). It inspects the current turn's `transcript.jsonl` to skip pure chat, read-only checks, and manual reviews, supports multi-repository workspaces with per-repo error isolation, stores per-conversation gate state, deduplicates diffs by fingerprint, and caps consecutive blocks.
+- Added global `--session-id <Conversation ID>` support to `codex-companion.mjs` and wired pass-through across `rules/AGENTS.md` and skills for zero-hook per-conversation isolation in concurrent Antigravity chats.
+- Added a top-level Feature Overview table to both English and Chinese READMEs, and added a 20-test unit test suite under `tests/`.
+
+#### Changed
+- Renamed `gpt-5-4-prompting` to version-agnostic `gpt-prompting` across the skill directory, reference docs, rules, skills, and READMEs.
+- Unified `resolveStateRoot()` in `scripts/lib/state.mjs` to use `CODEX_COMPANION_STATE_DIR` or the fixed default `~/.gemini/config/plugin-data/codex-plugin-agy/state` instead of `PLUGIN_DATA`, preventing state/config divergence across CLI shells, Agent commands, and plugin hooks.
+- Included `hooks.json` in `scripts/install.mjs` copy installs and updated READMEs to note Google's rollback of the 4× custom-agent quota multiplier.
+
+#### Fixed
+- Removed single-argument re-tokenization in `codex-companion.mjs` so prompts mentioning flags like `--write` can no longer enable write mode or strip Windows backslashes.
+- Added cross-process locking, atomic JSON writes, and active-job retention during 50-job pruning in `scripts/lib/state.mjs` to prevent concurrent updates from losing config or deleting active jobs/logs.
+- Persisted background job requests before spawning detached workers to eliminate startup races, and pinned `status --wait` polling to the resolved full `jobId`.
+- Restricted prefix matching in `status` / `result` / `cancel` to the current session (requiring exact full `jobId` for cross-session/cross-workspace lookups), and blocked `task-resume-candidate` when an active task exists in the same session.
+- Fixed `git.mjs` subdir `auto` scope detection, prevented untracked symlinks from leaking external file contents into review context, and switched to NUL-delimited `-z` git listings for non-ASCII untracked filenames.
+- Fixed failed tasks showing stale commentary instead of the real error, preserved `null` exit status and failure detection for signal-terminated commands, and stopped emitting non-working `codex resume` commands for ephemeral review threads.
+
 ## [1.1.1] - 2026-11-30
 
 ### 简体中文

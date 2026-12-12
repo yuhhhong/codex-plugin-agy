@@ -8,13 +8,15 @@ Always invoke Codex through the bundled companion CLI instead of hand-rolling ra
 
 ```bash
 # macOS / Linux
-node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs <subcommand> ...
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs [--session-id <Conversation ID>] <subcommand> ...
 
 # Windows (PowerShell)
-node "$env:USERPROFILE\.gemini\config\plugins\codex-plugin-agy\scripts\codex-companion.mjs" <subcommand> ...
+node "$env:USERPROFILE\.gemini\config\plugins\codex-plugin-agy\scripts\codex-companion.mjs" [--session-id <Conversation ID>] <subcommand> ...
 ```
 
-Use the bundled skills (`codex-setup`, `codex-review`, `codex-adversarial-review`, `codex-rescue`, `codex-jobs`, and `gpt-5-4-prompting`) according to the user's request. Run them directly from the main agent rather than spawning a custom plugin subagent.
+When your system context provides a `Conversation ID`, always pass `--session-id <Conversation ID>` to `codex-companion.mjs` (for `task`, `task-resume-candidate`, `review`, `adversarial-review`, `status`, `result`, `cancel`, etc.) so concurrent conversations in the same workspace keep their resume candidates and job queries isolated.
+
+Use the bundled skills (`codex-setup`, `codex-review`, `codex-adversarial-review`, `codex-rescue`, `codex-jobs`, and `gpt-prompting`) according to the user's request. Run them directly from the main agent rather than spawning a custom plugin subagent.
 
 ## Codex Result Handling
 
@@ -29,6 +31,7 @@ When the companion helper returns Codex output:
 - If Codex made edits, say so explicitly and list the touched files when the helper provides them.
 - For `codex-rescue`, do not turn a failed or incomplete Codex run into a main-agent implementation attempt. Report the failure and stop.
 - For `codex-rescue`, if Codex was never successfully invoked, do not generate a substitute answer at all.
-- CRITICAL: After presenting review findings, STOP. Do not make any code changes. Do not fix any issues. You MUST explicitly ask the user which issues, if any, they want fixed before touching a single file. Auto-applying fixes from a review is strictly forbidden, even if the fix is obvious.
+- CRITICAL: After presenting review findings from an explicit `codex-review` or `codex-adversarial-review` run, STOP. Do not make any code changes. Do not fix any issues. You MUST explicitly ask the user which issues, if any, they want fixed before touching a single file. Auto-applying fixes from an explicit review is strictly forbidden, even if the fix is obvious.
+- Exception for Stop Review Gate: If the workspace's opt-in `Stop` review gate hook blocks turn completion (`Codex Stop Review Gate blocked completion...`), address the valid findings it reports before completing the turn (or briefly explain to the user if a finding is a false positive).
 - If the helper reports malformed output or a failed Codex run, include the most actionable stderr lines and stop there instead of guessing.
 - If the helper reports that setup or authentication is required, direct the user to run `codex-setup` or `codex login` and do not improvise alternate auth flows.

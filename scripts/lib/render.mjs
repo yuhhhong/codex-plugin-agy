@@ -100,8 +100,12 @@ function escapeMarkdownCell(value) {
     .trim();
 }
 
+function isResumableJob(job) {
+  return job?.jobClass === "task" || job?.kind === "task";
+}
+
 function formatCodexResumeCommand(job) {
-  if (!job?.threadId) {
+  if (!job?.threadId || !isResumableJob(job)) {
     return null;
   }
   return `codex resume ${job.threadId}`;
@@ -314,12 +318,17 @@ export function renderNativeReviewResult(result, meta) {
 }
 
 export function renderTaskResult(parsedResult, meta) {
+  const status = parsedResult?.status ?? 0;
   const rawOutput = typeof parsedResult?.rawOutput === "string" ? parsedResult.rawOutput : "";
+  const failureMessage = String(parsedResult?.failureMessage ?? "").trim();
+  if (status !== 0 && failureMessage) {
+    return `${failureMessage}\n`;
+  }
   if (rawOutput) {
     return rawOutput.endsWith("\n") ? rawOutput : `${rawOutput}\n`;
   }
 
-  const message = String(parsedResult?.failureMessage ?? "").trim() || "Codex did not return a final message.";
+  const message = failureMessage || "Codex did not return a final message.";
   return `${message}\n`;
 }
 
@@ -388,15 +397,27 @@ export function renderJobStatusReport(job) {
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
+function appendThreadFooter(output, threadId, resumable) {
+  if (!threadId) {
+    return output;
+  }
+  if (!resumable) {
+    return `${output}\nCodex session ID: ${threadId}\n`;
+  }
+  return `${output}\nCodex session ID: ${threadId}\nResume in Codex: codex resume ${threadId}\n`;
+}
+
 export function renderStoredJobResult(job, storedJob) {
   const threadId = storedJob?.threadId ?? job.threadId ?? null;
-  const resumeCommand = threadId ? `codex resume ${threadId}` : null;
+  const resumable = isResumableJob(storedJob ?? job);
   if (isStructuredReviewStoredResult(storedJob) && storedJob?.rendered) {
     const output = storedJob.rendered.endsWith("\n") ? storedJob.rendered : `${storedJob.rendered}\n`;
-    if (!threadId) {
-      return output;
-    }
-    return `${output}\nCodex session ID: ${threadId}\nResume in Codex: ${resumeCommand}\n`;
+    return appendThreadFooter(output, threadId, resumable);
+  }
+
+  const failureMessage = String(storedJob?.result?.failureMessage ?? storedJob?.errorMessage ?? job.errorMessage ?? "").trim();
+  if (job.status === "failed" && failureMessage) {
+    return appendThreadFooter(`${failureMessage}\n`, threadId, resumable);
   }
 
   const rawOutput =
@@ -405,18 +426,12 @@ export function renderStoredJobResult(job, storedJob) {
     "";
   if (rawOutput) {
     const output = rawOutput.endsWith("\n") ? rawOutput : `${rawOutput}\n`;
-    if (!threadId) {
-      return output;
-    }
-    return `${output}\nCodex session ID: ${threadId}\nResume in Codex: ${resumeCommand}\n`;
+    return appendThreadFooter(output, threadId, resumable);
   }
 
   if (storedJob?.rendered) {
     const output = storedJob.rendered.endsWith("\n") ? storedJob.rendered : `${storedJob.rendered}\n`;
-    if (!threadId) {
-      return output;
-    }
-    return `${output}\nCodex session ID: ${threadId}\nResume in Codex: ${resumeCommand}\n`;
+    return appendThreadFooter(output, threadId, resumable);
   }
 
   const lines = [
@@ -428,7 +443,9 @@ export function renderStoredJobResult(job, storedJob) {
 
   if (threadId) {
     lines.push(`Codex session ID: ${threadId}`);
-    lines.push(`Resume in Codex: ${resumeCommand}`);
+    if (resumable) {
+      lines.push(`Resume in Codex: codex resume ${threadId}`);
+    }
   }
 
   if (job.summary) {

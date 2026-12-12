@@ -11,9 +11,10 @@ Treat this workflow as a thin forwarding wrapper around the Codex companion task
 
 ## Companion entrypoint
 
-- macOS / Linux: `node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task [flags]`
-- Windows (PowerShell): `node "$env:USERPROFILE\.gemini\config\plugins\codex-plugin-agy\scripts\codex-companion.mjs" task [flags]`
+- macOS / Linux: `node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs --session-id <Conversation ID> task [flags]`
+- Windows (PowerShell): `node "$env:USERPROFILE\.gemini\config\plugins\codex-plugin-agy\scripts\codex-companion.mjs" --session-id <Conversation ID> task [flags]`
 - Fallback relative path: [codex-companion.mjs](../../scripts/codex-companion.mjs)
+- Always pass `--session-id <Conversation ID>` (from your system context when available) to both `task-resume-candidate` and `task` so concurrent conversations in the same workspace do not mix up resume candidates or jobs.
 
 Only use `task-resume-candidate` (for the resume check below) and `task` in this skill. Do not call `setup`, `review`, `adversarial-review`, `status`, `result`, `cancel`, or `stop-broker` here; route those to their dedicated skills.
 
@@ -24,7 +25,7 @@ Only use `task-resume-candidate` (for the resume check below) and `task` in this
 - Otherwise, before starting Codex, check for a resumable rescue thread in the target repository (passing `--cwd <dir>` whenever the task targets another directory) by running:
 
 ```bash
-node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task-resume-candidate [--cwd <dir>] --json
+node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs --session-id <Conversation ID> task-resume-candidate [--cwd <dir>] --json
 ```
 
 - If that helper reports `available: true`, use `ask_question` exactly once to ask whether to continue the current Codex thread or start a new one:
@@ -51,14 +52,14 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs task-
   - Leave `--effort` unset unless the user explicitly requests a specific reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`).
   - Leave `--model` unset by default. Only add `--model` when the user explicitly asks for a specific model.
   - If the user asks for `spark`, map that to `--model gpt-5.3-codex-spark`.
-  - If the user asks for a concrete model name such as `gpt-5.4-mini`, pass it through with `--model`.
+  - If the user asks for a concrete model name (such as `gpt-5-codex` or another supported model id), pass it through with `--model`.
 - Resume flags (explicit flags and `ask_question` choices always take precedence):
   - `--resume` (or choosing `Continue current Codex thread`) maps to `--resume-last`.
   - `--fresh` (or choosing `Start a new Codex thread`) omits `--resume-last`.
   - Only when neither `--fresh` nor a `Start a new Codex thread` choice applies: if the user is clearly asking to continue prior Codex work (such as "continue", "keep going", "resume", "apply the top fix", or "dig deeper"), add `--resume-last`.
 - Prompt forwarding:
   - Treat `--background`, `--wait`, `--write`, `--resume`, `--fresh`, `--effort <value>`, `--model <value>`, `--cwd <dir>`, `-C <dir>`, and `--add-dir <dir>` as runtime controls and do not include them in the task text.
-  - You may optionally consult `gpt-5-4-prompting` to tighten a complex task description before forwarding, while preserving user intent and all runtime controls.
+  - You may optionally consult `gpt-prompting` to tighten a complex task description before forwarding, while preserving user intent and all runtime controls.
   - For multi-line prompts, pipe via heredoc stdin (`node ... task [flags] <<'EOF'`).
 
 ## Output & failure handling

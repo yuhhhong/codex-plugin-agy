@@ -10,6 +10,7 @@ const PLUGIN_NAME = "codex-plugin-agy";
 const SOURCE_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const INSTALL_ENTRIES = [
   "plugin.json",
+  "hooks.json",
   "package.json",
   "LICENSE",
   "NOTICE",
@@ -100,7 +101,7 @@ function installCopy(targetDir) {
     fs.cpSync(src, path.join(targetDir, entry), { recursive: true });
   }
   console.log(`Installed ${PLUGIN_NAME} to: ${targetDir}`);
-  console.log("Antigravity will automatically load its rules and skills on the next turn.");
+  console.log("Antigravity will automatically load its rules, skills, and hooks on the next turn.");
 }
 
 function installLink(targetDir) {
@@ -113,7 +114,7 @@ function installLink(targetDir) {
   const linkType = process.platform === "win32" ? "junction" : "dir";
   fs.symlinkSync(SOURCE_DIR, targetDir, linkType);
   console.log(`Linked ${PLUGIN_NAME}: ${targetDir} -> ${SOURCE_DIR}`);
-  console.log("Antigravity will automatically load its rules and skills on the next turn.");
+  console.log("Antigravity will automatically load its rules, skills, and hooks on the next turn.");
 }
 
 function uninstall(targetDir) {

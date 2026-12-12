@@ -1,11 +1,11 @@
 ---
-name: gpt-5-4-prompting
-description: Guidance for composing structured Codex and GPT-5.4 prompts for coding, review, diagnosis, and research tasks when delegating work to Codex.
+name: gpt-prompting
+description: Guidance for composing structured Codex and GPT prompts for coding, review, diagnosis, and research tasks when delegating work to Codex.
 ---
 
-# GPT-5.4 Prompting
+# GPT Prompting
 
-Use this skill when preparing prompts for `codex-rescue` or another GPT-5.4-based Codex workflow.
+Use this skill when preparing prompts for `codex-rescue` or another GPT-based Codex workflow.
 
 Prompt Codex like an operator, not a collaborator. Keep prompts compact and block-structured with XML tags. State the task, the output contract, the follow-through defaults, and the small set of extra constraints that matter.
 

@@ -8,11 +8,70 @@ import { resolveWorkspaceRoot } from "./workspace.mjs";
 
 const STATE_VERSION = 1;
 const STATE_DIR_ENV = "CODEX_COMPANION_STATE_DIR";
-const PLUGIN_DATA_ENV = "PLUGIN_DATA";
 const DEFAULT_STATE_ROOT_DIR = path.join(os.homedir(), ".gemini", "config", "plugin-data", "codex-plugin-agy", "state");
 const STATE_FILE_NAME = "state.json";
+const STATE_LOCK_DIR_NAME = ".state.lock";
+const STATE_LOCK_TIMEOUT_MS = 3000;
+const STATE_LOCK_STALE_MS = 15000;
 const JOBS_DIR_NAME = "jobs";
 const MAX_JOBS = 50;
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSync(ms) {
+  Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+}
+
+function isActiveJobStatus(status) {
+  return status === "queued" || status === "running";
+}
+
+function writeJsonAtomic(filePath, payload) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  fs.writeFileSync(tmpFile, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  fs.renameSync(tmpFile, filePath);
+}
+
+function withStateLock(cwd, fn) {
+  ensureStateDir(cwd);
+  const lockDir = path.join(resolveStateDir(cwd), STATE_LOCK_DIR_NAME);
+  const deadline = Date.now() + STATE_LOCK_TIMEOUT_MS;
+  let acquired = false;
+
+  while (Date.now() < deadline) {
+    try {
+      fs.mkdirSync(lockDir);
+      acquired = true;
+      break;
+    } catch (error) {
+      if (error?.code !== "EEXIST") {
+        throw error;
+      }
+      try {
+        const stat = fs.statSync(lockDir);
+        if (Date.now() - stat.mtimeMs > STATE_LOCK_STALE_MS) {
+          fs.rmSync(lockDir, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      sleepSync(15);
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try {
+        fs.rmdirSync(lockDir);
+      } catch {
+        // Ignore already-removed lock directory.
+      }
+    }
+  }
+}
 
 function nowIso() {
   return new Date().toISOString();
@@ -30,8 +89,7 @@ function defaultState() {
 
 export function resolveStateRoot() {
   const customStateDir = process.env[STATE_DIR_ENV];
-  const pluginDataDir = process.env[PLUGIN_DATA_ENV];
-  return customStateDir || (pluginDataDir ? path.join(pluginDataDir, "state") : DEFAULT_STATE_ROOT_DIR);
+  return customStateDir || DEFAULT_STATE_ROOT_DIR;
 }
 
 export function resolveStateDir(cwd) {
@@ -84,9 +142,23 @@ export function loadState(cwd) {
 }
 
 function pruneJobs(jobs) {
-  return [...jobs]
-    .sort((left, right) => String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? "")))
-    .slice(0, MAX_JOBS);
+  const sorted = [...jobs].sort((left, right) => String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? "")));
+  const active = [];
+  const terminal = [];
+  for (const job of sorted) {
+    if (isActiveJobStatus(job?.status)) {
+      active.push(job);
+    } else {
+      terminal.push(job);
+    }
+  }
+
+  const keptTerminal = terminal.slice(0, MAX_JOBS);
+  const prunedJobs = terminal.slice(MAX_JOBS);
+  const retainedJobs = [...active, ...keptTerminal].sort((left, right) =>
+    String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? ""))
+  );
+  return { retainedJobs, prunedJobs };
 }
 
 function removeFileIfExists(filePath) {
@@ -95,36 +167,37 @@ function removeFileIfExists(filePath) {
   }
 }
 
-export function saveState(cwd, state) {
-  const previousJobs = loadState(cwd).jobs;
+function saveStateUnlocked(cwd, state) {
   ensureStateDir(cwd);
-  const nextJobs = pruneJobs(state.jobs ?? []);
+  const { retainedJobs, prunedJobs } = pruneJobs(state.jobs ?? []);
   const nextState = {
     version: STATE_VERSION,
     config: {
       ...defaultState().config,
       ...(state.config ?? {})
     },
-    jobs: nextJobs
+    jobs: retainedJobs
   };
 
-  const retainedIds = new Set(nextJobs.map((job) => job.id));
-  for (const job of previousJobs) {
-    if (retainedIds.has(job.id)) {
-      continue;
-    }
+  for (const job of prunedJobs) {
     removeJobFile(resolveJobFile(cwd, job.id));
     removeFileIfExists(job.logFile);
   }
 
-  fs.writeFileSync(resolveStateFile(cwd), `${JSON.stringify(nextState, null, 2)}\n`, "utf8");
+  writeJsonAtomic(resolveStateFile(cwd), nextState);
   return nextState;
 }
 
+export function saveState(cwd, state) {
+  return withStateLock(cwd, () => saveStateUnlocked(cwd, state));
+}
+
 export function updateState(cwd, mutate) {
-  const state = loadState(cwd);
-  mutate(state);
-  return saveState(cwd, state);
+  return withStateLock(cwd, () => {
+    const state = loadState(cwd);
+    mutate(state);
+    return saveStateUnlocked(cwd, state);
+  });
 }
 
 export function generateJobId(prefix = "job") {
@@ -203,7 +276,7 @@ export function getConfig(cwd) {
 export function writeJobFile(cwd, jobId, payload) {
   ensureStateDir(cwd);
   const jobFile = resolveJobFile(cwd, jobId);
-  fs.writeFileSync(jobFile, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  writeJsonAtomic(jobFile, payload);
   return jobFile;
 }
 

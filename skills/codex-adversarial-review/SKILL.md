@@ -40,7 +40,7 @@ It is not just a stricter pass over implementation defects.
 - It uses the same review target selection as `codex-review`, and does not support `--scope staged` or `--scope unstaged`.
 - Unlike `codex-review`, it accepts extra focus text after the flags.
 
-Companion script: `~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs` (fallback relative path: [codex-companion.mjs](../../scripts/codex-companion.mjs)).
+Companion script: `~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs` (fallback relative path: [codex-companion.mjs](../../scripts/codex-companion.mjs)). Pass `--session-id <Conversation ID>` before `adversarial-review` when `Conversation ID` is available in your system context.
 
 ## Foreground flow
 
