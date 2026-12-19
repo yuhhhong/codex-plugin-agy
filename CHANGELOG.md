@@ -2,6 +2,48 @@
 
 本文件记录 `codex-plugin-agy` 的重要版本变更。推送 `vX.Y.Z` Tag 后，GitHub Actions 会自动校验版本号一致性并提取对应版本章节发布为 GitHub Release。
 
+## [2.0.0] - 2026-12-20
+
+### 简体中文
+
+#### 新增
+- 新增内置零依赖双入口可视化 MCP App 面板（`mcp_config.json`、`scripts/mcp-server.mjs`、`scripts/lib/monitor-data.mjs`、`ui/monitor.html`），自动跟随 Antigravity 深浅色主题，支持 **English / 简体中文** 即时切换（默认英文）：
+  - **左侧导航全局面板（`codex_console`）**：集中提供配置管理（语言、全局默认模型/推理强度、自定义工作区一键重置与 Codex CLI 只读参考）、基于永久账本的跨工作区统计分析（KPI、时间范围与工作区筛选、模式对比表、双轴趋势图与工作区下钻），以及运行环境体检、认证/配额状态与共享 Broker 管控。
+  - **右侧侧面板（`codex_tasks`）**：发起 `review`、`adversarial-review` 或 `task` 时自动弹出并在前端零 Token 自动刷新；严格按当前会话 `session_id` 隔离展示前/后台与 Stop Gate 任务、实时执行日志尾部与二次确认取消；支持结构化 Review Findings 勾选后一键发回对话修复，以及当前工作区配置覆盖与 Stop Gate 即时开关。
+- 新增四级配置继承体系（`CLI 参数 > 工作区覆盖 > 插件全局默认 > Codex config.toml`），并为 `review` / `adversarial-review` 补齐 `--model` 与 `--effort` 参数支持。
+- 新增跨工作区永久统计账本与 Turn 级 Token、Stop Review Gate 全流程埋点采集，在保留 50 条活跃历史裁剪机制的同时长期留存聚合指标。
+- 新增 Codex 运行态探测引擎（`scripts/lib/codex-runtime.mjs`），自动识别 ChatGPT 订阅账号（含 `5h / 7d` 剩余配额与重置倒计时）、API Key 模式及自定义 Provider，支持共享 Broker 繁忙时直连回退与按 `cwd` / `CODEX_HOME` 隔离缓存。
+- 新增 Windows 常驻宿主启动器（`scripts/lib/host-launcher.mjs`），由长期存活的 MCP Server 托管派生后台 worker 与共享 broker，避免 Windows 命令退出时连带终止后台子进程；新增 29 项监控、启动器与回归单元测试（`tests/monitor.test.mjs`、`tests/host-launcher-win.test.mjs`）。
+
+#### 变更
+- `scripts/install.mjs` 将 `mcp_config.json` 与 `ui/` 纳入复制安装清单；更新 `rules/AGENTS.md` 与各技能引导（补充启动任务自动呼出右侧面板规范）及中英文 README（补充可视化面板图文与截图 `docs/images/`）。
+- 优化 MCP 面板冷启动路径，采用非阻塞延迟探测并由前端自动水合运行态信息，显著降低首次打开延迟。
+
+#### 修复
+- 加固任务取消与异常恢复链路：持久化 `turnId` 规避取消竞态、支持活跃 turn 不匹配重试与中断超时上限，新增僵死任务自动对账（`reconcileDeadJobs`）并在进程意外退出时冻结任务耗时。
+- 强化跨平台进程与 Broker 生命周期安全：引入跨平台 PID 归属校验避免误杀复用 PID，适配 Windows 本地化 `taskkill` 与禁用 `SHELL` 干扰的批量 PowerShell 探测，完善 Broker 空闲超时、不确定关闭恢复与异常降级回退。
+- 修复监控面板会话切换残留旧详情、乱序初始化覆盖、跨仓 `codex_tasks` 任务定位、配额错误污染缓存、失败的 Stop Gate 开关未回滚以及 30 天趋势图标签重叠等问题。
+
+### English
+
+#### Added
+- Added a built-in zero-dependency dual-entry MCP App UI (`mcp_config.json`, `scripts/mcp-server.mjs`, `scripts/lib/monitor-data.mjs`, `ui/monitor.html`) with automatic light/dark theme adaptation and instant **English / 简体中文** switching (English by default):
+  - **Left Sidebar Global View (`codex_console`)**: Centralized configuration (language, global default model/reasoning effort, customized workspace reset, and read-only Codex CLI reference), persistent cross-workspace analytics (KPIs, range/workspace filters, mode breakdown, combined token/job trend chart, and sortable per-workspace table), plus environment diagnostics, auth/quota inspection, and shared broker control.
+  - **Right Side Pane (`codex_tasks`)**: Auto-opens whenever a `review`, `adversarial-review`, or `task` starts and auto-refreshes in the UI at zero LLM token cost; strictly isolated by `session_id` across foreground, background, and Stop Gate jobs with live log tails, two-step cancellation, interactive structured Review Findings with one-click send-to-chat fix dispatch, and per-workspace config/Stop Gate controls.
+- Added four-tier configuration precedence (`CLI > Workspace > Plugin Global > Codex config.toml`) and wired `--model` and `--effort` options into `review` and `adversarial-review`.
+- Added a persistent cross-workspace analytics ledger with turn-level token usage and full Stop Review Gate telemetry that survives the 50-job history pruning limit.
+- Added a Codex runtime probe (`scripts/lib/codex-runtime.mjs`) detecting ChatGPT subscription accounts (with `5h / 7d` quota windows and reset countdowns), API Key mode, and custom providers, with direct app-server fallback when the shared broker is busy and cache isolation by `cwd` and `CODEX_HOME`.
+- Added a resident Windows host launcher (`scripts/lib/host-launcher.mjs`) hosted inside the long-lived MCP server to spawn background workers and shared brokers without being terminated when shell commands exit, backed by 29 new monitor, launcher, and regression tests (`tests/monitor.test.mjs`, `tests/host-launcher-win.test.mjs`).
+
+#### Changed
+- Included `mcp_config.json` and `ui/` in `scripts/install.mjs` copy installs; updated `rules/AGENTS.md`, skills (auto-opening the right side pane on task launch), and both English and Chinese READMEs with visual panel documentation and screenshots (`docs/images/`).
+- Optimized MCP panel cold startup with a non-blocking fast path that defers runtime probing and auto-hydrates pending runtime data in the UI.
+
+#### Fixed
+- Hardened job cancellation and recovery: persisted turn metadata to eliminate cancel races, added active `turnId` mismatch retries and bounded interrupt timeouts, and introduced dead-job reconciliation (`reconcileDeadJobs`) with frozen duration for unexpectedly terminated jobs.
+- Strengthened cross-platform process and broker safety: added PID ownership verification to avoid killing reused PIDs, handled localized Windows `taskkill` output and `SHELL`-isolated batched PowerShell inspection, and improved broker idle teardown recovery and fallback handling.
+- Fixed stale detail views on session switch, out-of-order init snapshot overwrites, cross-repo job opening in `codex_tasks`, quota error caching, failed Stop Gate toggle rollback, and overlapping 30-day chart labels.
+
 ## [1.2.0] - 2026-12-12
 
 ### 简体中文
