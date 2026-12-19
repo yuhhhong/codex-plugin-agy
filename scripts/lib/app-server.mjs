@@ -16,7 +16,7 @@ import { spawn } from "node:child_process";
 import readline from "node:readline";
 import { parseBrokerEndpoint } from "./broker-endpoint.mjs";
 import { clearBrokerSession, ensureBrokerSession, loadBrokerSession, teardownBrokerSession } from "./broker-lifecycle.mjs";
-import { terminateProcessTree } from "./process.mjs";
+import { resolveWindowsSpawnSpec, terminateProcessTree } from "./process.mjs";
 
 const PLUGIN_MANIFEST_URL = new URL("../../plugin.json", import.meta.url);
 const PLUGIN_MANIFEST = JSON.parse(fs.readFileSync(PLUGIN_MANIFEST_URL, "utf8"));
@@ -189,12 +189,15 @@ class SpawnedCodexAppServerClient extends AppServerClientBase {
   }
 
   async initialize() {
-    this.proc = spawn("codex", ["app-server"], {
+    const env = this.options.env ?? process.env;
+    const spec = resolveWindowsSpawnSpec("codex", ["app-server"], { env });
+    this.proc = spawn(spec.command, spec.args, {
       cwd: this.cwd,
-      env: this.options.env ?? process.env,
+      env,
       stdio: ["pipe", "pipe", "pipe"],
-      shell: process.platform === "win32" ? (process.env.SHELL || true) : false,
-      windowsHide: true
+      shell: spec.shell,
+      windowsHide: true,
+      ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
     });
 
     this.proc.stdout.setEncoding("utf8");
@@ -329,7 +332,15 @@ class BrokerCodexAppServerClient extends AppServerClientBase {
       return;
     }
     this.socket.end();
+    const closeTimer = setTimeout(() => {
+      if (this.socket && !this.socket.destroyed) {
+        this.socket.destroy();
+      }
+      this.handleExit(this.exitError);
+    }, 200);
+    closeTimer.unref?.();
     await this.exitPromise;
+    clearTimeout(closeTimer);
   }
 
   sendMessage(message) {

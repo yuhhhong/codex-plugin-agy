@@ -5,9 +5,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { BROKER_BUSY_RPC_CODE, BROKER_ENDPOINT_ENV, CodexAppServerClient } from "./app-server.mjs";
-import { getCodexAvailability } from "./codex.mjs";
+import { getCachedCodexAvailability, getCodexAvailability } from "./codex.mjs";
 
 const QUOTA_CACHE_TTL_MS = 60_000;
+const QUOTA_RPC_TIMEOUT_MS = 6_000;
 const MAX_RUNTIME_CACHE_ENTRIES = 64;
 const BUILTIN_PROVIDER_LABELS = new Map([
   ["openai", "OpenAI"],
@@ -17,6 +18,7 @@ const BUILTIN_PROVIDER_LABELS = new Map([
 ]);
 
 const runtimeCache = new Map();
+const inFlightProbes = new Map();
 
 function normalizeCacheCwd(cwd) {
   const resolved = path.resolve(cwd || process.cwd());
@@ -27,9 +29,8 @@ function normalizeCacheCwd(cwd) {
   }
 }
 
-function buildRuntimeCacheKey(cwd, env = process.env) {
+function buildRuntimeEnvKey(env = process.env) {
   const payload = JSON.stringify({
-    cwd: normalizeCacheCwd(cwd),
     codexHome: resolveCodexHome(env),
     brokerEndpoint: typeof env?.[BROKER_ENDPOINT_ENV] === "string" ? env[BROKER_ENDPOINT_ENV].trim() : "",
     baseUrl: typeof env?.OPENAI_BASE_URL === "string" ? env.OPENAI_BASE_URL.trim() : "",
@@ -39,15 +40,79 @@ function buildRuntimeCacheKey(cwd, env = process.env) {
   return createHash("sha256").update(payload).digest("hex");
 }
 
-function writeRuntimeCache(cacheKey, data, fetchedAtMs) {
+function buildRuntimeCacheKey(cwd, env = process.env) {
+  const payload = JSON.stringify({
+    cwd: normalizeCacheCwd(cwd),
+    envKey: buildRuntimeEnvKey(env)
+  });
+  return createHash("sha256").update(payload).digest("hex");
+}
+
+function writeRuntimeCache(cacheKey, data, fetchedAtMs, envKey = null) {
   runtimeCache.delete(cacheKey);
-  runtimeCache.set(cacheKey, { fetchedAtMs, data });
+  runtimeCache.set(cacheKey, { fetchedAtMs, data, envKey });
   if (runtimeCache.size > MAX_RUNTIME_CACHE_ENTRIES) {
     const oldestKey = runtimeCache.keys().next().value;
     if (oldestKey !== undefined) {
       runtimeCache.delete(oldestKey);
     }
   }
+}
+
+function findReusableEnvCacheEntry(envKey, includeQuota) {
+  let best = null;
+  for (const [key, entry] of runtimeCache.entries()) {
+    if (!entry || entry.envKey !== envKey || !entry.data) {
+      continue;
+    }
+    const isFull = key.endsWith(":full");
+    if (!best) {
+      best = { entry, isFull };
+      continue;
+    }
+    if (includeQuota && isFull !== best.isFull) {
+      if (isFull) {
+        best = { entry, isFull };
+      }
+      continue;
+    }
+    if (entry.fetchedAtMs > best.entry.fetchedAtMs) {
+      best = { entry, isFull };
+    }
+  }
+  return best?.entry ?? null;
+}
+
+function withRpcTimeout(promise, timeoutMs, label) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${label}.`));
+    }, timeoutMs);
+    timer.unref?.();
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 }
 
 function resolveCodexHome(env = process.env) {
@@ -297,6 +362,7 @@ export function buildNonAccountQuota(authInfo) {
 
 export function clearRuntimeCache() {
   runtimeCache.clear();
+  inFlightProbes.clear();
 }
 
 function isBrokerDisconnectError(error) {
@@ -353,7 +419,11 @@ async function queryRuntimeFromClient(client, cwd, fallbackModels, options = {})
   if (includeQuota) {
     if (auth.mode === "chatgpt") {
       try {
-        const rateLimitRes = await client.request("account/rateLimits/read", {});
+        const rateLimitRes = await withRpcTimeout(
+          client.request("account/rateLimits/read", {}),
+          QUOTA_RPC_TIMEOUT_MS,
+          "account/rateLimits/read"
+        );
         quota = normalizeQuotaResponse(rateLimitRes) ?? {
           supported: true,
           mode: "chatgpt",
@@ -381,26 +451,82 @@ async function queryRuntimeFromClient(client, cwd, fallbackModels, options = {})
   return { auth, quota, codexConfig, models };
 }
 
+function buildDeferredRuntimeSnapshot(env, includeQuota, options = {}, envReusable = null) {
+  const fallbackModels = readCachedCodexModels(env);
+  if (envReusable?.data) {
+    const base = envReusable.data;
+    return {
+      ...base,
+      pending: true,
+      quota: includeQuota ? (base.quota ?? null) : null
+    };
+  }
+  const codexStatus = options.codexAvailability ?? getCachedCodexAvailability(env) ?? { available: true, detail: "Checking Codex CLI..." };
+  return {
+    checkedAt: new Date().toISOString(),
+    pending: true,
+    environment: { node: { available: true, detail: process.version }, codex: codexStatus },
+    auth: {
+      mode: codexStatus.available ? "unknown" : "unavailable",
+      loggedIn: false,
+      label: codexStatus.available ? "Checking" : "Codex missing",
+      detail: codexStatus.available ? "Runtime probe running in background." : codexStatus.detail,
+      planType: null,
+      workspaceName: null,
+      provider: null,
+      providerLabel: "OpenAI",
+      baseUrlHost: null,
+      requiresOpenaiAuth: null
+    },
+    quota: null,
+    codexConfig: {
+      model: null,
+      reviewModel: null,
+      reasoningEffort: null,
+      modelProvider: null,
+      sandboxMode: null,
+      approvalPolicy: null,
+      serviceTier: null
+    },
+    models: fallbackModels
+  };
+}
+
 export async function probeCodexRuntime(cwd = process.cwd(), options = {}) {
   const forceRefresh = Boolean(options.forceRefresh);
+  const allowStaleRuntime = Boolean(options.allowStaleRuntime);
+  const backgroundRefresh = Boolean(options.backgroundRefresh);
   const includeQuota = options.includeQuota !== false;
   const ttlMs = Number.isFinite(options.ttlMs) ? options.ttlMs : QUOTA_CACHE_TTL_MS;
   const env = options.env ?? process.env;
+  const envKey = buildRuntimeEnvKey(env);
   const baseCacheKey = buildRuntimeCacheKey(cwd, env);
   const fullCacheKey = `${baseCacheKey}:full`;
   const liteCacheKey = `${baseCacheKey}:lite`;
   const targetCacheKey = includeQuota ? fullCacheKey : liteCacheKey;
   const now = Date.now();
+  const useSingleFlight = !options.connectClient && !options.codexAvailability;
+
+  const triggerBackgroundRefresh = () => {
+    if (!backgroundRefresh || !useSingleFlight) {
+      return;
+    }
+    if (inFlightProbes.has(targetCacheKey) || (!includeQuota && inFlightProbes.has(fullCacheKey))) {
+      return;
+    }
+    void probeCodexRuntime(cwd, { env, includeQuota, ttlMs }).catch(() => {});
+  };
+
   if (!forceRefresh) {
     // 完整缓存包含配额信息，不查配额的调用可直接复用更新鲜的完整缓存并置空 quota，避免重复探测。
     const cachedFull = runtimeCache.get(fullCacheKey);
+    const cachedLite = runtimeCache.get(liteCacheKey);
     const fullFresh = Boolean(cachedFull && now - cachedFull.fetchedAtMs < ttlMs);
     if (includeQuota) {
       if (fullFresh) {
         return cachedFull.data;
       }
     } else {
-      const cachedLite = runtimeCache.get(liteCacheKey);
       const liteFresh = Boolean(cachedLite && now - cachedLite.fetchedAtMs < ttlMs);
       if (fullFresh && (!liteFresh || cachedFull.fetchedAtMs >= cachedLite.fetchedAtMs)) {
         return { ...cachedFull.data, quota: null };
@@ -409,12 +535,35 @@ export async function probeCodexRuntime(cwd = process.cwd(), options = {}) {
         return cachedLite.data;
       }
     }
+    if (allowStaleRuntime) {
+      triggerBackgroundRefresh();
+      if (cachedFull && (!cachedLite || cachedFull.fetchedAtMs >= cachedLite.fetchedAtMs)) {
+        return includeQuota ? { ...cachedFull.data, pending: true } : { ...cachedFull.data, quota: null, pending: true };
+      }
+      if (cachedLite) {
+        return includeQuota ? { ...cachedLite.data, pending: true } : { ...cachedLite.data, quota: null, pending: true };
+      }
+      const envReusable = findReusableEnvCacheEntry(envKey, includeQuota);
+      return buildDeferredRuntimeSnapshot(env, includeQuota, options, envReusable);
+    }
   }
 
-  const connectClient = options.connectClient ?? CodexAppServerClient.connect;
-  const nodeStatus = { available: true, detail: process.version };
-  const codexStatus = options.codexAvailability ?? getCodexAvailability(cwd);
-  const fallbackModels = readCachedCodexModels(env);
+  if (useSingleFlight) {
+    const existingFull = !includeQuota ? inFlightProbes.get(fullCacheKey) : null;
+    if (existingFull && !forceRefresh) {
+      return existingFull.then((data) => ({ ...data, quota: null }));
+    }
+    const existingTarget = inFlightProbes.get(targetCacheKey);
+    if (existingTarget && !forceRefresh) {
+      return existingTarget;
+    }
+  }
+
+  const runProbe = async () => {
+    const connectClient = options.connectClient ?? CodexAppServerClient.connect;
+    const nodeStatus = { available: true, detail: process.version };
+    const codexStatus = options.codexAvailability ?? getCodexAvailability(cwd, { env, forceRefresh });
+    const fallbackModels = readCachedCodexModels(env);
 
   if (!codexStatus.available) {
     const data = {
@@ -453,7 +602,7 @@ export async function probeCodexRuntime(cwd = process.cwd(), options = {}) {
       },
       models: fallbackModels
     };
-    writeRuntimeCache(targetCacheKey, data, now);
+    writeRuntimeCache(targetCacheKey, data, now, envKey);
     if (includeQuota) {
       runtimeCache.delete(liteCacheKey);
     }
@@ -488,7 +637,7 @@ export async function probeCodexRuntime(cwd = process.cwd(), options = {}) {
       models: probed.models
     };
     if (!probed.quota?.error) {
-      writeRuntimeCache(targetCacheKey, data, Date.now());
+      writeRuntimeCache(targetCacheKey, data, Date.now(), envKey);
       if (includeQuota) {
         runtimeCache.delete(liteCacheKey);
       }
@@ -537,4 +686,16 @@ export async function probeCodexRuntime(cwd = process.cwd(), options = {}) {
       await client.close().catch(() => {});
     }
   }
+  };
+
+  if (!useSingleFlight) {
+    return runProbe();
+  }
+  const probePromise = runProbe().finally(() => {
+    if (inFlightProbes.get(targetCacheKey) === probePromise) {
+      inFlightProbes.delete(targetCacheKey);
+    }
+  });
+  inFlightProbes.set(targetCacheKey, probePromise);
+  return probePromise;
 }

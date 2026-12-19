@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { readProcessStartTimeMs } from "./process.mjs";
 import { resolveWorkspaceRoot } from "./workspace.mjs";
 
 const STATE_VERSION = 1;
@@ -14,8 +15,12 @@ const ANALYTICS_LEDGER_FILE_NAME = "analytics-ledger.jsonl";
 const GLOBAL_CONFIG_FILE_NAME = "global-config.json";
 const STATE_LOCK_DIR_NAME = ".state.lock";
 const GLOBAL_LOCK_DIR_NAME = ".global-config.lock";
+const LOCK_OWNER_FILE_NAME = "owner.json";
 const STATE_LOCK_TIMEOUT_MS = 3000;
 const STATE_LOCK_STALE_MS = 15000;
+const STATE_LOCK_HARD_STALE_MS = 60000;
+const LOCK_DEAD_OWNER_GRACE_MS = 500;
+const LOCK_PID_START_TOLERANCE_MS = 5000;
 const JOBS_DIR_NAME = "jobs";
 const MAX_JOBS = 50;
 const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
@@ -28,22 +33,105 @@ function isActiveJobStatus(status) {
   return status === "queued" || status === "running";
 }
 
+const TRANSIENT_FS_ERROR_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+function retryFsSync(fn, maxAttempts = 5) {
+  let delayMs = 10;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return fn();
+    } catch (error) {
+      if (attempt >= maxAttempts || !TRANSIENT_FS_ERROR_CODES.has(error?.code)) {
+        throw error;
+      }
+      sleepSync(delayMs);
+      delayMs *= 2;
+    }
+  }
+}
+
 function writeJsonAtomic(filePath, payload) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpFile = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   fs.writeFileSync(tmpFile, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  fs.renameSync(tmpFile, filePath);
+  try {
+    retryFsSync(() => fs.renameSync(tmpFile, filePath));
+  } catch (error) {
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch {
+      // 忽略清理临时文件失败。
+    }
+    throw error;
+  }
+}
+
+function isLockOwnerAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+function readLockOwner(lockDir) {
+  const ownerFile = path.join(lockDir, LOCK_OWNER_FILE_NAME);
+  if (!fs.existsSync(ownerFile)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(ownerFile, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function canReclaimLock(lockDir, stat) {
+  const owner = readLockOwner(lockDir);
+  if (owner && Number.isInteger(owner.pid) && owner.pid > 0) {
+    const acquiredAt = Number.isFinite(owner.acquiredAt) ? owner.acquiredAt : stat.mtimeMs;
+    const ageMs = Date.now() - acquiredAt;
+    if (!isLockOwnerAlive(owner.pid)) {
+      return ageMs >= LOCK_DEAD_OWNER_GRACE_MS;
+    }
+    if (ageMs <= STATE_LOCK_STALE_MS) {
+      return false;
+    }
+    const procStartMs = readProcessStartTimeMs(owner.pid);
+    if (Number.isFinite(procStartMs)) {
+      if (Number.isFinite(owner.pidStartedAt)) {
+        return Math.abs(procStartMs - owner.pidStartedAt) > LOCK_PID_START_TOLERANCE_MS;
+      }
+      return procStartMs > acquiredAt + 2000;
+    }
+    return ageMs > STATE_LOCK_HARD_STALE_MS;
+  }
+  return Date.now() - stat.mtimeMs > STATE_LOCK_STALE_MS;
 }
 
 function withLockDir(lockDir, fn) {
   fs.mkdirSync(path.dirname(lockDir), { recursive: true });
   const deadline = Date.now() + STATE_LOCK_TIMEOUT_MS;
+  const ownerToken = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const ownerFile = path.join(lockDir, LOCK_OWNER_FILE_NAME);
   let acquired = false;
 
   while (Date.now() < deadline) {
     try {
       fs.mkdirSync(lockDir);
       acquired = true;
+      try {
+        const now = Date.now();
+        const pidStartedAt = Math.round(now - process.uptime() * 1000);
+        fs.writeFileSync(ownerFile, `${JSON.stringify({ pid: process.pid, token: ownerToken, acquiredAt: now, pidStartedAt })}\n`, "utf8");
+      } catch {
+        // 锁目录已成功独占，owner 写入失败不中断流程。
+      }
       break;
     } catch (error) {
       if (error?.code !== "EEXIST") {
@@ -51,7 +139,7 @@ function withLockDir(lockDir, fn) {
       }
       try {
         const stat = fs.statSync(lockDir);
-        if (Date.now() - stat.mtimeMs > STATE_LOCK_STALE_MS) {
+        if (canReclaimLock(lockDir, stat)) {
           fs.rmSync(lockDir, { recursive: true, force: true });
           continue;
         }
@@ -62,15 +150,20 @@ function withLockDir(lockDir, fn) {
     }
   }
 
+  if (!acquired) {
+    throw new Error(`Timed out waiting for state lock: ${lockDir}`);
+  }
+
   try {
     return fn();
   } finally {
-    if (acquired) {
-      try {
-        fs.rmdirSync(lockDir);
-      } catch {
-        // Ignore already-removed lock directory.
+    try {
+      const currentOwner = readLockOwner(lockDir);
+      if (!currentOwner || currentOwner.token === ownerToken) {
+        retryFsSync(() => fs.rmSync(lockDir, { recursive: true, force: true }), 3);
       }
+    } catch {
+      // Ignore already-removed lock directory.
     }
   }
 }
@@ -137,7 +230,10 @@ export function resolveStateDir(cwd) {
   try {
     canonicalWorkspaceRoot = fs.realpathSync.native(workspaceRoot);
   } catch {
-    canonicalWorkspaceRoot = workspaceRoot;
+    canonicalWorkspaceRoot = path.resolve(workspaceRoot);
+  }
+  if (process.platform === "win32") {
+    canonicalWorkspaceRoot = canonicalWorkspaceRoot.replace(/^([a-z]):/, (_, drive) => `${drive.toUpperCase()}:`);
   }
 
   const slugSource = path.basename(workspaceRoot) || "workspace";
@@ -165,25 +261,21 @@ export function ensureStateDir(cwd) {
 export function loadState(cwd) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const stateFile = resolveStateFile(cwd);
-  if (!fs.existsSync(stateFile)) {
+  const parsed = readStateFileParsed(stateFile);
+  if (!parsed || typeof parsed !== "object") {
     return defaultState(workspaceRoot);
   }
-
-  try {
-    const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    return {
-      ...defaultState(workspaceRoot),
-      ...parsed,
-      workspaceRoot: normalizeOptionalString(parsed.workspaceRoot) ?? workspaceRoot,
-      config: {
-        ...defaultWorkspaceConfig(),
-        ...(parsed.config ?? {})
-      },
-      jobs: Array.isArray(parsed.jobs) ? parsed.jobs : []
-    };
-  } catch {
-    return defaultState(workspaceRoot);
-  }
+  const jobs = Array.isArray(parsed.jobs) ? parsed.jobs.map((job) => (job && typeof job === "object" ? { ...job } : job)) : [];
+  return {
+    ...defaultState(workspaceRoot),
+    ...parsed,
+    workspaceRoot: normalizeOptionalString(parsed.workspaceRoot) ?? workspaceRoot,
+    config: {
+      ...defaultWorkspaceConfig(),
+      ...(parsed.config ?? {})
+    },
+    jobs
+  };
 }
 
 function pruneJobs(jobs) {
@@ -291,6 +383,45 @@ export function buildAnalyticsLedgerRecord(job, fallbackWorkspaceRoot = null) {
 
 const LEDGER_CACHE = new Map();
 const MAX_LEDGER_CACHE_ENTRIES = 64;
+const STATE_FILE_CACHE = new Map();
+const MAX_STATE_FILE_CACHE_ENTRIES = 128;
+const GLOBAL_CONFIG_CACHE = { filePath: null, mtimeMs: -1, size: -1, data: null };
+
+function writeStateFileCache(stateFile, stat, parsed) {
+  STATE_FILE_CACHE.delete(stateFile);
+  STATE_FILE_CACHE.set(stateFile, { mtimeMs: stat.mtimeMs, size: stat.size, parsed });
+  if (STATE_FILE_CACHE.size > MAX_STATE_FILE_CACHE_ENTRIES) {
+    const oldest = STATE_FILE_CACHE.keys().next().value;
+    if (oldest !== undefined) {
+      STATE_FILE_CACHE.delete(oldest);
+    }
+  }
+}
+
+function readStateFileParsed(stateFile) {
+  if (!stateFile) {
+    return null;
+  }
+  let stat;
+  try {
+    stat = fs.statSync(stateFile);
+  } catch {
+    STATE_FILE_CACHE.delete(stateFile);
+    return null;
+  }
+  const cached = STATE_FILE_CACHE.get(stateFile);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.parsed;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    writeStateFileCache(stateFile, stat, parsed);
+    return parsed;
+  } catch {
+    STATE_FILE_CACHE.delete(stateFile);
+    return null;
+  }
+}
 
 function writeLedgerCache(ledgerFile, stat, records) {
   LEDGER_CACHE.delete(ledgerFile);
@@ -400,7 +531,9 @@ function saveStateUnlocked(cwd, state) {
     removeFileIfExists(job.logFile);
   }
 
-  writeJsonAtomic(resolveStateFile(cwd), nextState);
+  const stateFile = resolveStateFile(cwd);
+  writeJsonAtomic(stateFile, nextState);
+  STATE_FILE_CACHE.delete(stateFile);
   return nextState;
 }
 
@@ -446,34 +579,7 @@ export function listJobs(cwd) {
 }
 
 export function listAllTrackedJobs() {
-  const stateRoot = resolveStateRoot();
-  if (!fs.existsSync(stateRoot)) {
-    return [];
-  }
-
-  const jobs = [];
-  for (const entry of fs.readdirSync(stateRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-    const stateFile = path.join(stateRoot, entry.name, STATE_FILE_NAME);
-    if (!fs.existsSync(stateFile)) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-      if (Array.isArray(parsed.jobs)) {
-        for (const job of parsed.jobs) {
-          if (job && typeof job.workspaceRoot === "string" && job.workspaceRoot) {
-            jobs.push(job);
-          }
-        }
-      }
-    } catch {
-      continue;
-    }
-  }
-  return jobs;
+  return scanTrackedStateSnapshot({ includeWorkspaces: false }).jobs;
 }
 
 export function listAllAnalyticsRecords() {
@@ -495,27 +601,23 @@ export function listAllAnalyticsRecords() {
       merged.set(id, record);
     }
 
-    if (!fs.existsSync(stateFile)) {
+    const parsed = readStateFileParsed(stateFile);
+    if (!parsed || typeof parsed !== "object") {
       continue;
     }
-    try {
-      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-      const wsFallback = normalizeOptionalString(parsed.workspaceRoot);
-      if (Array.isArray(parsed.jobs)) {
-        for (const job of parsed.jobs) {
-          if (!job || typeof job.id !== "string" || !job.id.trim()) {
-            continue;
-          }
-          const wsRoot = normalizeOptionalString(job.workspaceRoot) ?? wsFallback;
-          if (!wsRoot) {
-            continue;
-          }
-          // state.json 中的记录保留最新状态（含运行中任务与历史未回填任务），按 id 覆盖台账旧值。
-          merged.set(job.id.trim(), { ...job, workspaceRoot: wsRoot });
+    const wsFallback = normalizeOptionalString(parsed.workspaceRoot);
+    if (Array.isArray(parsed.jobs)) {
+      for (const job of parsed.jobs) {
+        if (!job || typeof job.id !== "string" || !job.id.trim()) {
+          continue;
         }
+        const wsRoot = normalizeOptionalString(job.workspaceRoot) ?? wsFallback;
+        if (!wsRoot) {
+          continue;
+        }
+        // state.json 中的记录保留最新状态（含运行中任务与历史未回填任务），按 id 覆盖台账旧值。
+        merged.set(job.id.trim(), { ...job, workspaceRoot: wsRoot });
       }
-    } catch {
-      continue;
     }
   }
   return [...merged.values()];
@@ -567,17 +669,37 @@ export function resolveGlobalConfigFile() {
 
 export function loadGlobalConfig() {
   const filePath = resolveGlobalConfigFile();
-  if (!fs.existsSync(filePath)) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    GLOBAL_CONFIG_CACHE.filePath = null;
+    GLOBAL_CONFIG_CACHE.mtimeMs = -1;
+    GLOBAL_CONFIG_CACHE.size = -1;
+    GLOBAL_CONFIG_CACHE.data = null;
     return defaultGlobalConfig();
+  }
+  if (
+    GLOBAL_CONFIG_CACHE.filePath === filePath &&
+    GLOBAL_CONFIG_CACHE.mtimeMs === stat.mtimeMs &&
+    GLOBAL_CONFIG_CACHE.size === stat.size &&
+    GLOBAL_CONFIG_CACHE.data
+  ) {
+    return { ...GLOBAL_CONFIG_CACHE.data };
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    return {
+    const data = {
       ...defaultGlobalConfig(),
       language: normalizeLanguage(parsed?.language),
       defaultModel: normalizeOptionalString(parsed?.defaultModel),
       defaultReasoningEffort: normalizeOptionalString(parsed?.defaultReasoningEffort)
     };
+    GLOBAL_CONFIG_CACHE.filePath = filePath;
+    GLOBAL_CONFIG_CACHE.mtimeMs = stat.mtimeMs;
+    GLOBAL_CONFIG_CACHE.size = stat.size;
+    GLOBAL_CONFIG_CACHE.data = data;
+    return { ...data };
   } catch {
     return defaultGlobalConfig();
   }
@@ -596,6 +718,8 @@ export function updateGlobalConfig(patch = {}) {
         : {})
     };
     writeJsonAtomic(resolveGlobalConfigFile(), next);
+    GLOBAL_CONFIG_CACHE.filePath = null;
+    GLOBAL_CONFIG_CACHE.data = null;
     return next;
   });
 }
@@ -649,26 +773,36 @@ export function resolveEffectivePluginConfig(cwd, overrides = {}) {
   };
 }
 
-export function listTrackedWorkspaces() {
+export function scanTrackedStateSnapshot(options = {}) {
+  const includeWorkspaces = options.includeWorkspaces !== false;
+  const includeJobs = options.includeJobs !== false;
   const stateRoot = resolveStateRoot();
   if (!fs.existsSync(stateRoot)) {
-    return [];
+    return { workspaces: [], jobs: [] };
   }
 
   const workspaces = [];
+  const jobs = [];
   for (const entry of fs.readdirSync(stateRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) {
       continue;
     }
     const dirPath = path.join(stateRoot, entry.name);
     const stateFile = path.join(dirPath, STATE_FILE_NAME);
-    if (!fs.existsSync(stateFile)) {
+    const parsed = readStateFileParsed(stateFile);
+    if (!parsed || typeof parsed !== "object") {
       continue;
     }
-    try {
-      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-      const jobs = Array.isArray(parsed.jobs) ? parsed.jobs : [];
-      const fallbackRoot = jobs.find((job) => typeof job?.workspaceRoot === "string" && job.workspaceRoot)?.workspaceRoot ?? null;
+    const parsedJobs = Array.isArray(parsed.jobs) ? parsed.jobs : [];
+    if (includeJobs) {
+      for (const job of parsedJobs) {
+        if (job && typeof job.workspaceRoot === "string" && job.workspaceRoot) {
+          jobs.push(job);
+        }
+      }
+    }
+    if (includeWorkspaces) {
+      const fallbackRoot = parsedJobs.find((job) => typeof job?.workspaceRoot === "string" && job.workspaceRoot)?.workspaceRoot ?? null;
       const workspaceRoot = normalizeOptionalString(parsed.workspaceRoot) ?? fallbackRoot;
       if (!workspaceRoot) {
         continue;
@@ -682,15 +816,19 @@ export function listTrackedWorkspaces() {
           ...defaultWorkspaceConfig(),
           ...(parsed.config ?? {})
         },
-        jobCount: jobs.length,
-        activeJobCount: jobs.filter((job) => isActiveJobStatus(job?.status)).length,
-        lastUpdatedAt: jobs[0]?.updatedAt ?? null
+        jobCount: parsedJobs.length,
+        activeJobCount: parsedJobs.filter((job) => isActiveJobStatus(job?.status)).length,
+        lastUpdatedAt: parsedJobs[0]?.updatedAt ?? null
       });
-    } catch {
-      continue;
     }
   }
 
-  workspaces.sort((left, right) => String(right.lastUpdatedAt ?? "").localeCompare(String(left.lastUpdatedAt ?? "")));
-  return workspaces;
+  if (includeWorkspaces) {
+    workspaces.sort((left, right) => String(right.lastUpdatedAt ?? "").localeCompare(String(left.lastUpdatedAt ?? "")));
+  }
+  return { workspaces, jobs };
+}
+
+export function listTrackedWorkspaces() {
+  return scanTrackedStateSnapshot({ includeJobs: false }).workspaces;
 }

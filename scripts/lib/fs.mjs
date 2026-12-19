@@ -38,3 +38,35 @@ export function readStdinIfPiped() {
   }
   return fs.readFileSync(0, "utf8");
 }
+
+export function readFileTailUtf8(filePath, maxBytes = 64 * 1024) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { text: "", truncated: false };
+  }
+  const stat = fs.statSync(filePath);
+  const size = Number(stat.size) || 0;
+  if (size <= 0) {
+    return { text: "", truncated: false };
+  }
+  const limit = Math.max(1, Math.floor(maxBytes));
+  const bytesToRead = Math.min(size, limit);
+  const offset = size - bytesToRead;
+  const buffer = Buffer.allocUnsafe(bytesToRead);
+  const fd = fs.openSync(filePath, "r");
+  let bytesRead = 0;
+  try {
+    bytesRead = fs.readSync(fd, buffer, 0, bytesToRead, offset);
+  } finally {
+    fs.closeSync(fd);
+  }
+  let start = 0;
+  if (offset > 0) {
+    while (start < bytesRead && (buffer[start] & 0xc0) === 0x80) {
+      start += 1;
+    }
+  }
+  return {
+    text: buffer.subarray(start, bytesRead).toString("utf8"),
+    truncated: offset > 0
+  };
+}

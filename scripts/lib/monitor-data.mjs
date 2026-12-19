@@ -8,17 +8,18 @@ import { parseBrokerEndpoint } from "./broker-endpoint.mjs";
 import { clearBrokerSession, isOwnedBrokerProcess, loadBrokerSession, sendBrokerShutdown, teardownBrokerSession, waitForBrokerEndpoint } from "./broker-lifecycle.mjs";
 import { interruptAppServerTurn } from "./codex.mjs";
 import { clearRuntimeCache, probeCodexRuntime } from "./codex-runtime.mjs";
-import { readJobProgressPreview, sortJobsNewestFirst } from "./job-control.mjs";
-import { readProcessCommandLine, readProcessStartTimeMs, terminateProcessTree } from "./process.mjs";
+import { readFileTailUtf8 } from "./fs.mjs";
+import { inspectJobProcessOwnership, isPidAlive, readJobProgressPreview, sortJobsNewestFirst } from "./job-control.mjs";
+import { terminateProcessTree } from "./process.mjs";
 import {
   listAllAnalyticsRecords,
   listAllTrackedJobs,
-  listTrackedWorkspaces,
   loadGlobalConfig,
   readJobFile,
   resolveEffectivePluginConfig,
   resolveJobFile,
   resolveStateRoot,
+  scanTrackedStateSnapshot,
   updateGlobalConfig,
   updateState,
   updateWorkspaceConfig,
@@ -31,69 +32,16 @@ const MAX_LOG_TAIL_CHARS = 32_000;
 
 function normalizeWorkspacePath(dir) {
   const resolved = path.resolve(resolveWorkspaceRoot(dir));
+  let canonical = resolved;
   try {
-    return fs.realpathSync.native(resolved);
+    canonical = fs.realpathSync.native(resolved);
   } catch {
-    return resolved;
+    canonical = resolved;
   }
+  return process.platform === "win32" ? canonical.replace(/^([a-z]):/, (_, drive) => `${drive.toUpperCase()}:`) : canonical;
 }
 
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === "EPERM";
-  }
-}
-
-function escapeRegExp(text) {
-  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-export function inspectJobProcessOwnership(pid, job, options = {}) {
-  if (!Number.isInteger(pid) || pid <= 0 || !job || typeof job.id !== "string" || !job.id.trim()) {
-    return "unknown";
-  }
-  const cmdline = readProcessCommandLine(pid, options);
-  if (!cmdline) {
-    return "unknown";
-  }
-  const mode = normalizeExecutionMode(job);
-  let cmdMatches = false;
-  if (mode === "background") {
-    const jobIdPattern = new RegExp(`--job-id(?:=|\\s+["']?)${escapeRegExp(job.id.trim())}(?:["']?(?:\\s|$))`);
-    cmdMatches = cmdline.includes("codex-companion.mjs") && /\b(?:task-worker|review-worker)\b/.test(cmdline) && jobIdPattern.test(cmdline);
-  } else if (mode === "stop-gate") {
-    cmdMatches = cmdline.includes("stop-review-gate-hook.mjs");
-  } else {
-    cmdMatches = cmdline.includes("codex-companion.mjs") && /\b(?:task|review|adversarial-review)\b/.test(cmdline);
-  }
-  if (!cmdMatches) {
-    return "foreign";
-  }
-  const procStartMs = readProcessStartTimeMs(pid, options);
-  if (!Number.isFinite(procStartMs)) {
-    return "unknown";
-  }
-  if (Number.isFinite(job.pidStartedAt)) {
-    return Math.abs(procStartMs - job.pidStartedAt) <= 2000 ? "owned" : "foreign";
-  }
-  const createdMs = Date.parse(job.createdAt ?? "");
-  const startedMs = Date.parse(job.startedAt ?? "");
-  if (!Number.isFinite(createdMs) && !Number.isFinite(startedMs)) {
-    return "unknown";
-  }
-  const minRef = Math.min(Number.isFinite(createdMs) ? createdMs : startedMs, Number.isFinite(startedMs) ? startedMs : createdMs);
-  const maxRef = Math.max(Number.isFinite(createdMs) ? createdMs : startedMs, Number.isFinite(startedMs) ? startedMs : createdMs);
-  if (mode === "background") {
-    return procStartMs >= minRef - 5000 && procStartMs <= maxRef + 60_000 ? "owned" : "foreign";
-  }
-  return procStartMs >= minRef - 30_000 && procStartMs <= maxRef + 5000 ? "owned" : "foreign";
-}
+export { inspectJobProcessOwnership };
 
 function normalizeExecutionMode(job) {
   if (job?.executionMode === "foreground" || job?.executionMode === "background" || job?.executionMode === "stop-gate") {
@@ -224,15 +172,22 @@ function summarizeJobForPanel(job, options = {}) {
   const executionMode = normalizeExecutionMode(job);
   const includeProgress = options.includeProgress !== false;
   const progressPreview = active && includeProgress ? readJobProgressPreview(job.logFile, 3) : [];
+  const staleDead = active && !keepActive;
+  const fallbackDeadError =
+    staleDead && !job.errorMessage
+      ? job.status === "queued"
+        ? `Background worker exited unexpectedly before starting (PID ${job.pid} is no longer running).`
+        : `Worker process exited unexpectedly before completion (PID ${job.pid} is no longer running).`
+      : null;
   return {
     id: job.id,
     title: job.title ?? "Codex Job",
     kind: job.kind ?? job.jobClass ?? "task",
     jobClass: job.jobClass ?? (job.kind === "task" ? "task" : "review"),
     executionMode,
-    status: active && !keepActive ? "failed" : job.status ?? "unknown",
+    status: staleDead ? "failed" : job.status ?? "unknown",
     alive,
-    phase: job.phase ?? (job.status === "completed" ? "done" : job.status ?? "unknown"),
+    phase: staleDead ? "failed" : job.phase ?? (job.status === "completed" ? "done" : job.status ?? "unknown"),
     workspaceRoot: job.workspaceRoot ?? null,
     workspaceName: job.workspaceRoot ? path.basename(job.workspaceRoot) || job.workspaceRoot : "unknown",
     sessionId: job.sessionId ?? null,
@@ -240,7 +195,7 @@ function summarizeJobForPanel(job, options = {}) {
     model: job.model ?? null,
     reasoningEffort: job.reasoningEffort ?? null,
     summary: job.summary ?? "",
-    errorMessage: job.errorMessage ?? null,
+    errorMessage: job.errorMessage ?? fallbackDeadError,
     verdict: job.verdict ?? null,
     blocked: job.blocked === true,
     findingsCount: typeof job.findingsCount === "number" ? job.findingsCount : null,
@@ -788,12 +743,26 @@ function buildSessionList(jobs) {
 }
 
 let sqliteModulePromise = null;
+const CONVERSATION_CTX_CACHE = new Map();
+const CONVERSATION_CTX_TTL_MS = 30_000;
+const MAX_CONVERSATION_CTX_CACHE = 64;
 
 async function loadNodeSqlite() {
   if (!sqliteModulePromise) {
     sqliteModulePromise = import("node:sqlite").catch(() => null);
   }
   return sqliteModulePromise;
+}
+
+function writeConversationCtxCache(cacheKey, entry) {
+  CONVERSATION_CTX_CACHE.delete(cacheKey);
+  CONVERSATION_CTX_CACHE.set(cacheKey, entry);
+  if (CONVERSATION_CTX_CACHE.size > MAX_CONVERSATION_CTX_CACHE) {
+    const oldest = CONVERSATION_CTX_CACHE.keys().next().value;
+    if (oldest !== undefined) {
+      CONVERSATION_CTX_CACHE.delete(oldest);
+    }
+  }
 }
 
 export function parseWorkspaceUris(rawUris) {
@@ -842,8 +811,17 @@ export async function resolveConversationContext(conversationId, env = process.e
     (typeof env?.ANTIGRAVITY_APP_DATA_DIR === "string" && env.ANTIGRAVITY_APP_DATA_DIR.trim()) ||
     path.join(os.homedir(), ".gemini", "antigravity");
   const dbPath = path.join(appDataDir, "conversation_summaries.db");
-  if (!fs.existsSync(dbPath)) {
+  let stat;
+  try {
+    stat = fs.statSync(dbPath);
+  } catch {
     return null;
+  }
+  const cacheKey = `${dbPath}\0${sid}`;
+  const now = Date.now();
+  const cached = CONVERSATION_CTX_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > now && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.value;
   }
   const sqlite = await loadNodeSqlite();
   if (!sqlite?.DatabaseSync) {
@@ -856,16 +834,19 @@ export async function resolveConversationContext(conversationId, env = process.e
       .prepare("SELECT title, workspace_uris FROM conversation_summaries WHERE conversation_id = ?")
       .get(sid);
     if (!row) {
+      writeConversationCtxCache(cacheKey, { mtimeMs: stat.mtimeMs, size: stat.size, expiresAt: now + CONVERSATION_CTX_TTL_MS, value: null });
       return null;
     }
     const workspaceRoots = parseWorkspaceUris(row.workspace_uris)
       .filter((dir) => fs.existsSync(dir))
       .map((dir) => resolveWorkspaceRoot(dir));
-    return {
+    const value = {
       conversationId: sid,
       title: typeof row.title === "string" && row.title.trim() ? row.title.trim() : null,
       workspaceRoots: [...new Set(workspaceRoots)]
     };
+    writeConversationCtxCache(cacheKey, { mtimeMs: stat.mtimeMs, size: stat.size, expiresAt: now + CONVERSATION_CTX_TTL_MS, value });
+    return value;
   } catch {
     return null;
   } finally {
@@ -880,9 +861,10 @@ export async function resolveConversationContext(conversationId, env = process.e
 export async function buildMonitorSnapshot(options = {}) {
   const surface = options.surface === "tasks" ? "tasks" : "console";
   const defaultCwd = options.cwd ? resolveWorkspaceRoot(options.cwd) : resolveWorkspaceRoot(process.cwd());
-  const trackedWorkspaces = surface === "console" ? listTrackedWorkspaces().filter((ws) => ws.exists !== false) : [];
+  const scanned = scanTrackedStateSnapshot({ includeWorkspaces: surface === "console", includeJobs: true });
+  const trackedWorkspaces = surface === "console" ? scanned.workspaces.filter((ws) => ws.exists !== false) : [];
 
-  const rawTrackedJobs = sortJobsNewestFirst(listAllTrackedJobs());
+  const rawTrackedJobs = sortJobsNewestFirst(scanned.jobs);
   const requestedSessionId = typeof options.sessionId === "string" && options.sessionId.trim() ? options.sessionId.trim() : null;
   let activeSessionId = null;
   let sessionMode = "all";
@@ -951,12 +933,25 @@ export async function buildMonitorSnapshot(options = {}) {
       ).filter(Boolean)
     )
   ];
+  const effectiveByKey = new Map();
+  const getEffectiveConfig = (dir) => {
+    const key = cachedWorkspaceKey(dir);
+    if (key && effectiveByKey.has(key)) {
+      return effectiveByKey.get(key);
+    }
+    const cfg = resolveEffectivePluginConfig(dir);
+    if (key) {
+      effectiveByKey.set(key, cfg);
+    }
+    return cfg;
+  };
   for (const root of extraRoots) {
     const key = cachedWorkspaceKey(root);
     if (seenWorkspaceKeys.has(key)) {
       continue;
     }
-    if (!fs.existsSync(root) && root !== selectedWorkspace) {
+    const rootExists = fs.existsSync(root);
+    if (!rootExists && root !== selectedWorkspace) {
       continue;
     }
     seenWorkspaceKeys.add(key);
@@ -966,8 +961,8 @@ export async function buildMonitorSnapshot(options = {}) {
       stateDir: null,
       workspaceRoot: root,
       name: path.basename(root) || root,
-      exists: fs.existsSync(root),
-      config: resolveEffectivePluginConfig(root).workspaceConfig,
+      exists: rootExists,
+      config: getEffectiveConfig(root).workspaceConfig,
       jobCount: wsJobs.length,
       activeJobCount,
       lastUpdatedAt: wsJobs[0]?.updatedAt ?? null
@@ -994,15 +989,19 @@ export async function buildMonitorSnapshot(options = {}) {
         : visibleJobs;
 
   const globalConfig = loadGlobalConfig();
-  const effectiveConfig = resolveEffectivePluginConfig(selectedWorkspace);
+  const effectiveConfig = getEffectiveConfig(selectedWorkspace);
   const probeRuntimeFn = options.probeCodexRuntime ?? probeCodexRuntime;
-  const runtime = await probeRuntimeFn(selectedWorkspace, {
-    forceRefresh: Boolean(options.refreshRuntime),
-    includeQuota: surface !== "tasks",
-    env: options.env
-  });
   const includeBrokers = options.includeBrokers !== undefined ? Boolean(options.includeBrokers) : surface === "console";
-  const brokers = includeBrokers ? await listWorkspaceBrokers(workspaces) : [];
+  const [runtime, brokers] = await Promise.all([
+    probeRuntimeFn(selectedWorkspace, {
+      forceRefresh: Boolean(options.refreshRuntime),
+      allowStaleRuntime: Boolean(options.allowStaleRuntime),
+      backgroundRefresh: Boolean(options.backgroundRefreshRuntime),
+      includeQuota: surface !== "tasks",
+      env: options.env
+    }),
+    includeBrokers ? listWorkspaceBrokers(workspaces) : Promise.resolve([])
+  ]);
 
   return {
     generatedAt: new Date().toISOString(),
@@ -1087,12 +1086,13 @@ export function getJobDetail(jobId, options = {}) {
   let logText = "";
   let logTruncated = false;
   if (stored?.logFile && fs.existsSync(stored.logFile)) {
-    const rawLog = fs.readFileSync(stored.logFile, "utf8");
-    if (rawLog.length > MAX_LOG_TAIL_CHARS) {
-      logText = rawLog.slice(-MAX_LOG_TAIL_CHARS);
+    const tail = readFileTailUtf8(stored.logFile, MAX_LOG_TAIL_CHARS * 4);
+    if (tail.text.length > MAX_LOG_TAIL_CHARS) {
+      logText = tail.text.slice(-MAX_LOG_TAIL_CHARS);
       logTruncated = true;
     } else {
-      logText = rawLog;
+      logText = tail.text;
+      logTruncated = tail.truncated;
     }
   }
 
@@ -1137,7 +1137,7 @@ async function stopProcessByPid(pid, jobInfo, { terminateFn, isAliveFn, verifyFn
   if (!Number.isInteger(pid) || pid <= 0 || !isAliveFn(pid)) {
     return { ok: true, attempted: false, delivered: false, error: null };
   }
-  const ownership = verifyFn(pid, jobInfo);
+  const ownership = verifyFn(pid, jobInfo, { bypassCache: true });
   if (ownership === "foreign") {
     return { ok: true, attempted: false, delivered: false, foreignPid: true, error: null };
   }

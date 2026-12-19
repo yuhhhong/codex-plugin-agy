@@ -30,6 +30,7 @@ import {
 } from "./lib/codex.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "./lib/git.mjs";
+import { tryQueryWorkerViaHost, trySpawnWorkerViaHost } from "./lib/host-launcher.mjs";
 import { binaryAvailable, readProcessStartTimeMs, terminateProcessTree } from "./lib/process.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./lib/prompts.mjs";
 import {
@@ -45,7 +46,10 @@ import {
 import {
   buildSingleJobSnapshot,
   buildStatusSnapshot,
+  inspectJobProcessOwnership,
+  isPidAlive,
   readStoredJob,
+  reconcileDeadJobs,
   resolveCancelableJob,
   resolveResultJob,
   sortJobsNewestFirst
@@ -351,7 +355,7 @@ async function waitForSingleJobSnapshot(cwd, reference, options = {}) {
 async function resolveLatestTrackedTaskThread(cwd, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const sessionId = getCurrentSessionId();
-  const jobs = sortJobsNewestFirst(listJobs(workspaceRoot)).filter((job) => job.id !== options.excludeJobId);
+  const jobs = sortJobsNewestFirst(reconcileDeadJobs(workspaceRoot)).filter((job) => job.id !== options.excludeJobId);
   const visibleJobs = filterJobsForCurrentSession(jobs);
   const activeTask = visibleJobs.find((job) => job.jobClass === "task" && (job.status === "queued" || job.status === "running"));
   if (activeTask) {
@@ -728,12 +732,14 @@ function buildTaskRequest({ cwd, model, effort, prompt, write, resumeLast, jobId
 }
 
 function readTaskPrompt(cwd, options, positionals) {
+  let raw = "";
   if (options["prompt-file"]) {
-    return fs.readFileSync(path.resolve(cwd, options["prompt-file"]), "utf8");
+    raw = fs.readFileSync(path.resolve(cwd, options["prompt-file"]), "utf8");
+  } else {
+    const positionalPrompt = positionals.join(" ");
+    raw = positionalPrompt || readStdinIfPiped();
   }
-
-  const positionalPrompt = positionals.join(" ");
-  return positionalPrompt || readStdinIfPiped();
+  return raw.replace(/^\uFEFF/, "");
 }
 
 function requireTaskRequest(prompt, resumeLast) {
@@ -758,20 +764,28 @@ async function runForegroundCommand(job, runner, options = {}) {
   return execution;
 }
 
-function spawnDetachedWorker(workerSubcommand, cwd, jobId) {
+function spawnDetachedWorker(workerSubcommand, cwd, jobId, logFile = null) {
   const scriptPath = path.join(ROOT_DIR, "scripts", "codex-companion.mjs");
-  const child = spawn(process.execPath, [scriptPath, workerSubcommand, "--cwd", cwd, "--job-id", jobId], {
-    cwd,
-    env: process.env,
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true
-  });
+  const logFd = logFile ? fs.openSync(logFile, "a") : null;
+  let child;
+  try {
+    child = spawn(process.execPath, [scriptPath, workerSubcommand, "--cwd", cwd, "--job-id", jobId], {
+      cwd,
+      env: process.env,
+      detached: true,
+      stdio: logFd != null ? ["ignore", "ignore", logFd] : "ignore",
+      windowsHide: true
+    });
+  } finally {
+    if (logFd != null) {
+      fs.closeSync(logFd);
+    }
+  }
   child.unref();
   return child;
 }
 
-function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
+export async function enqueueBackgroundJob(workerSubcommand, cwd, job, request, options = {}) {
   const { logFile } = createTrackedProgress(job);
   appendLogLine(logFile, "Queued for background execution.");
 
@@ -797,9 +811,24 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
   writeJobFile(job.workspaceRoot, job.id, queuedRecord);
   upsertJob(job.workspaceRoot, indexedQueuedRecord);
 
-  let child;
+  let spawnedPid = null;
+  let spawnedPidStartedAt = null;
+  let uncertainHostLaunch = false;
+  let uncertainLauncherPid = null;
+  const trySpawnWorker = options.trySpawnWorker ?? trySpawnWorkerViaHost;
+  const tryQueryWorker = options.tryQueryWorker ?? tryQueryWorkerViaHost;
   try {
-    child = spawnDetachedWorker(workerSubcommand, cwd, job.id);
+    const delegated = await trySpawnWorker({ workerSubcommand, cwd, jobId: job.id, logFile, env: process.env });
+    if (delegated?.status === "uncertain") {
+      uncertainHostLaunch = true;
+      uncertainLauncherPid = delegated.launcherPid ?? null;
+    } else if (delegated?.pid) {
+      spawnedPid = delegated.pid;
+      spawnedPidStartedAt = delegated.pidStartedAt;
+    } else {
+      const child = spawnDetachedWorker(workerSubcommand, cwd, job.id, logFile);
+      spawnedPid = child?.pid ?? null;
+    }
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     const completedAt = nowIso();
@@ -823,8 +852,42 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
     throw error;
   }
 
-  if (child?.pid) {
-    const pidStartedAt = readProcessStartTimeMs(child.pid);
+  if (uncertainHostLaunch) {
+    const currentEntry = listJobs(job.workspaceRoot).find((entry) => entry.id === job.id);
+    if (!currentEntry || (currentEntry.status === "queued" && !currentEntry.pid)) {
+      const queried = await tryQueryWorker({ jobId: job.id, env: process.env, timeoutMs: 1000 }).catch(() => null);
+      if (queried?.found && queried.alive === true && Number.isInteger(queried.pid) && queried.pid > 0) {
+        spawnedPid = queried.pid;
+        uncertainHostLaunch = false;
+      } else {
+        const launchUncertainAt = nowIso();
+        updateState(job.workspaceRoot, (state) => {
+          const target = state.jobs.find((entry) => entry.id === job.id);
+          if (target && target.status === "queued" && !target.pid) {
+            target.launchUncertainAt = launchUncertainAt;
+            if (Number.isInteger(uncertainLauncherPid) && uncertainLauncherPid > 0) {
+              target.launcherPid = uncertainLauncherPid;
+            }
+          }
+        });
+        const stored = readStoredJob(job.workspaceRoot, job.id);
+        if (stored && stored.status === "queued" && !stored.pid) {
+          writeJobFile(job.workspaceRoot, job.id, {
+            ...stored,
+            launchUncertainAt,
+            ...(Number.isInteger(uncertainLauncherPid) && uncertainLauncherPid > 0 ? { launcherPid: uncertainLauncherPid } : {})
+          });
+        }
+        appendLogLine(logFile, "Host launcher acknowledgement timed out; awaiting startup or reconciliation.");
+        throw new Error(
+          `Host launcher acknowledgement timed out for ${job.id}; skipped local fallback to prevent duplicate execution. Check codex-jobs (status ${job.id}).`
+        );
+      }
+    }
+  }
+
+  if (spawnedPid) {
+    const pidStartedAt = Number.isFinite(spawnedPidStartedAt) ? spawnedPidStartedAt : readProcessStartTimeMs(spawnedPid);
     let cancelAlreadyRequested = false;
     updateState(job.workspaceRoot, (state) => {
       const target = state.jobs.find((entry) => entry.id === job.id);
@@ -833,7 +896,7 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
         return;
       }
       if (target && target.status === "queued" && !target.pid) {
-        target.pid = child.pid;
+        target.pid = spawnedPid;
         if (Number.isFinite(pidStartedAt)) {
           target.pidStartedAt = pidStartedAt;
         }
@@ -841,7 +904,7 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
     });
     if (cancelAlreadyRequested) {
       try {
-        terminateProcessTree(child.pid);
+        terminateProcessTree(spawnedPid);
       } catch {
         // Ignore termination failure if the cancelled worker already exited.
       }
@@ -915,7 +978,7 @@ async function handleReviewCommand(argv, config) {
   if (options.background) {
     ensureCodexAvailable(cwd);
     ensureGitRepository(cwd);
-    const { payload } = enqueueBackgroundJob("review-worker", cwd, job, reviewRequest);
+    const { payload } = await enqueueBackgroundJob("review-worker", cwd, job, reviewRequest);
     outputCommandResult(payload, renderQueuedJobLaunch(payload), options.json);
     return;
   }
@@ -992,7 +1055,7 @@ async function handleTask(argv) {
       jobId: job.id,
       addDirs
     });
-    const { payload } = enqueueBackgroundJob("task-worker", cwd, job, request);
+    const { payload } = await enqueueBackgroundJob("task-worker", cwd, job, request);
     outputCommandResult(payload, renderQueuedJobLaunch(payload), options.json);
     return;
   }
@@ -1167,7 +1230,7 @@ function handleTaskResumeCandidate(argv) {
   const cwd = resolveCommandCwd(options);
   const workspaceRoot = resolveCommandWorkspace(options);
   const sessionId = getCurrentSessionId();
-  const jobs = filterJobsForCurrentSession(sortJobsNewestFirst(listJobs(workspaceRoot)));
+  const jobs = filterJobsForCurrentSession(sortJobsNewestFirst(reconcileDeadJobs(workspaceRoot)));
   const activeTask = jobs.find((job) => job.jobClass === "task" && isActiveJobStatus(job.status)) ?? null;
   const candidate = activeTask ? null : findLatestResumableTaskJob(jobs);
 
@@ -1220,7 +1283,19 @@ async function handleCancel(argv) {
     );
   }
 
-  terminateProcessTree(job.pid ?? Number.NaN);
+  const jobInfo = { ...existing, ...job, pid: job.pid ?? existing.pid ?? null, pidStartedAt: job.pidStartedAt ?? existing.pidStartedAt ?? null };
+  if (Number.isInteger(jobInfo.pid) && jobInfo.pid > 0 && isPidAlive(jobInfo.pid)) {
+    const ownership = inspectJobProcessOwnership(jobInfo.pid, jobInfo, { bypassCache: true });
+    if (ownership === "owned") {
+      terminateProcessTree(jobInfo.pid);
+    } else if (ownership === "foreign") {
+      appendLogLine(job.logFile, `Skipped terminating PID ${jobInfo.pid} because it now belongs to an unrelated process.`);
+    } else {
+      throw new Error(
+        `Unable to verify that PID ${jobInfo.pid} belongs to job ${job.id}; skipped termination to avoid killing an unrelated process.`
+      );
+    }
+  }
   appendLogLine(job.logFile, "Cancelled by user.");
 
   const completedAt = nowIso();

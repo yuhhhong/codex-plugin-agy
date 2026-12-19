@@ -96,6 +96,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.primary { background: var(--accent-solid); color: #fff; border-color: transparent; }
 button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent-solid); }
 button.danger { color: var(--danger); border-color: var(--danger-bg); background: var(--danger-bg); }
+@keyframes codex-spin { to { transform: rotate(360deg); } }
+.btn-spinner { width: 12px; height: 12px; border: 1.8px solid currentColor; border-right-color: transparent; border-radius: 50%; display: inline-block; animation: codex-spin 0.75s linear infinite; flex: none; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-2); padding: 0 14px; background: var(--bg-2); }
 .tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 8px 10px; color: var(--text-2); font-weight: 550; }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
@@ -292,7 +294,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
 
   const I18N = {
     en: {
-      brandConsole: "Codex Plugin Agy", brandTasks: "Codex Plugin Agy", refresh: "Refresh", refreshing: "Refreshing status & quota…", dismiss: "Dismiss",
+      brandConsole: "Codex Plugin Agy", brandTasks: "Codex Plugin Agy", refresh: "Refresh", refreshingBtn: "Refreshing…", refreshing: "Refreshing status & quota…", dismiss: "Dismiss",
       connecting: "Connecting…", loading: "Loading data…", unknown: "Unknown",
       tabConfig: "Configuration", tabAnalytics: "Analytics", tabRuntime: "Environment & Auth",
       tabTasks: "Tasks", tabWorkspace: "Workspace",
@@ -312,8 +314,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       searchPlaceholder: "Search job / model / summary…", noJobs: "No tasks in this session yet.",
       back: "← Back", selectAll: "Select All", clear: "Clear",
       sendFindings: "Send Selected to Chat", copyFindings: "Copy Fix Prompt",
-      sendReport: "Send Report to Chat", copyReport: "Copy Report",
-      cancelJob: "Cancel Job", confirmCancel: "Click Again to Confirm",
+      sendReport: "Send Report to Chat", copyReport: "Copy Report", sending: "Sending…",
+      cancelJob: "Cancel Job", confirmCancel: "Click Again to Confirm", cancellingJob: "Cancelling…",
       findingsBadge: (n) => `${n} ${n === 1 ? "Finding" : "Findings"}`,
       findingsCount: (n, s) => `${n} finding(s) (${s} selected)`, recommendation: "Fix:",
       noFindings: "No structured findings for this job. Switch to Output or Logs to inspect details.",
@@ -329,7 +331,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       gateTitle: "Stop Review Gate", gateDesc: "Automatically run a read-only Codex review before Antigravity finishes code edits and block on material defects.",
       wsModelLabel: "Workspace Default Model (blank inherits global; custom API model IDs allowed)",
       wsEffortLabel: "Workspace Default Reasoning Effort", inheritGlobal: "Inherit plugin global",
-      saveWs: "Save Workspace", clearWs: "Reset Model & Effort",
+      saveWs: "Save Workspace", clearWs: "Reset Model & Effort", saving: "Saving…", clearing: "Clearing…", resetting: "Resetting…",
       globalTitle: "Plugin Global Defaults", globalBadge: "Inherited by all workspaces",
       langLabel: "Language / 语言", langDesc: "Switch display language for Codex Plugin Agy panels (default: English).",
       langEn: "English", langZh: "简体中文",
@@ -358,20 +360,20 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       colComposition: "Jobs & Mode Mix",
       noAnalytics: "No analytics data in this scope.",
       blocked: "Blocked",
-      envTitle: "Environment & Authentication Diagnostics", recheck: "Re-check",
+      envTitle: "Environment & Authentication Diagnostics", recheck: "Re-check", checking: "Checking…",
       ready: "Ready", missing: "Missing", error: "Error",
       rowAuth: "Auth Mode", rowStateDir: "State Dir",
       authHintUnauth: "Run `codex login` or configure `OPENAI_API_KEY` (`codex login --with-api-key`).",
       brokerTitle: "Shared codex app-server Brokers", brokerSub: "Auto-exits after 30m idle",
       noBrokers: "No registered brokers right now. One starts automatically on the first review or task.",
-      running: "Running", stale: "Stale", stopBroker: "Stop Broker", cleanStale: "Clean Stale",
+      running: "Running", stale: "Stale", stopBroker: "Stop Broker", stoppingBroker: "Stopping…", cleanStale: "Clean Stale", cleaningStale: "Cleaning…",
       msgSent: "Sent selected findings to the current conversation.",
       msgCopied: "No bound conversation on this view; copied fix prompt to clipboard.",
       msgCopyUnsupported: "Clipboard API is unavailable in this view; please copy manually.",
       msgSavedWs: "Workspace configuration saved.", msgSavedGlobal: "Global defaults saved.",
       msgGateOn: "Stop Review Gate enabled for this workspace.", msgGateOff: "Stop Review Gate disabled for this workspace.",
       msgRuntimeUpdated: "Environment diagnostics & quota refreshed.",
-      authUnauth: "Not logged in", authMissing: "Codex missing", authError: "Probe failed",
+      authUnauth: "Not logged in", authMissing: "Codex missing", authError: "Probe failed", authChecking: "Checking…",
       authDetailChatgpt: (ws) => (ws ? `ChatGPT account (${ws})` : "ChatGPT account"),
       authDetailApiKey: (p, h) => (h ? `API Key (${p} · ${h})` : `API Key (${p})`),
       authDetailCustom: (p, h) => (h ? `Custom Provider (${p} · ${h})` : `Custom Provider (${p})`),
@@ -388,7 +390,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       reportHeader: "Please review this Codex report and address the valid issues:"
     },
     zh: {
-      brandConsole: "Codex Plugin Agy", brandTasks: "Codex Plugin Agy", refresh: "刷新", refreshing: "正在刷新状态与配额…", dismiss: "关闭",
+      brandConsole: "Codex Plugin Agy", brandTasks: "Codex Plugin Agy", refresh: "刷新", refreshingBtn: "刷新中…", refreshing: "正在刷新状态与配额…", dismiss: "关闭",
       connecting: "连接中…", loading: "正在加载数据…", unknown: "未知",
       tabConfig: "配置管理", tabAnalytics: "统计分析", tabRuntime: "环境与登录",
       tabTasks: "当前任务", tabWorkspace: "工作区配置",
@@ -408,8 +410,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       searchPlaceholder: "搜索任务 / 模型 / 摘要…", noJobs: "当前会话暂无 Codex 任务记录。",
       back: "← 返回", selectAll: "全选", clear: "清空",
       sendFindings: "发送选中项到对话修复", copyFindings: "复制选中项修复提示",
-      sendReport: "发送报告到对话", copyReport: "复制报告",
-      cancelJob: "取消任务", confirmCancel: "再次点击确认取消",
+      sendReport: "发送报告到对话", copyReport: "复制报告", sending: "发送中…",
+      cancelJob: "取消任务", confirmCancel: "再次点击确认取消", cancellingJob: "取消中…",
       findingsBadge: (n) => `${n} 条问题`,
       findingsCount: (n, s) => `共 ${n} 条问题（已选 ${s} 条）`, recommendation: "建议：",
       noFindings: "此任务没有结构化问题记录，可切换到「最终输出」或「执行日志」查看。",
@@ -425,7 +427,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       gateTitle: "Stop Review Gate 自动门禁", gateDesc: "每轮修改代码结束前自动用 Codex 只读审查未提交改动，存在实质缺陷时拦截修复。",
       wsModelLabel: "工作区默认模型（留空继承插件全局；API 模式可手填任意模型 ID）",
       wsEffortLabel: "工作区默认推理强度", inheritGlobal: "继承插件全局",
-      saveWs: "保存工作区配置", clearWs: "清除模型与强度覆盖",
+      saveWs: "保存工作区配置", clearWs: "清除模型与强度覆盖", saving: "保存中…", clearing: "清除中…", resetting: "重置中…",
       globalTitle: "插件全局默认配置", globalBadge: "所有工作区默认继承",
       langLabel: "语言设置 / Language", langDesc: "切换 Codex Plugin Agy 面板显示语言（默认英文，点击立即生效）。",
       langEn: "English", langZh: "简体中文",
@@ -454,20 +456,20 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       colComposition: "任务数与模式构成",
       noAnalytics: "当前筛选范围内暂无统计数据。",
       blocked: "拦截",
-      envTitle: "运行环境与登录认证体检", recheck: "重新体检",
+      envTitle: "运行环境与登录认证体检", recheck: "重新体检", checking: "体检中…",
       ready: "就绪", missing: "缺失", error: "异常",
       rowAuth: "认证模式", rowStateDir: "状态目录",
       authHintUnauth: "请运行 `codex login` 或配置 `OPENAI_API_KEY`（`codex login --with-api-key`）。",
       brokerTitle: "共享 codex app-server Broker", brokerSub: "30 分钟空闲自动回收",
       noBrokers: "当前没有活跃 Broker（首次运行 Review 或 Task 时自动按需拉起）。",
-      running: "运行中", stale: "已失效", stopBroker: "停止 Broker", cleanStale: "清理记录",
+      running: "运行中", stale: "已失效", stopBroker: "停止 Broker", stoppingBroker: "停止中…", cleanStale: "清理记录", cleaningStale: "清理中…",
       msgSent: "已将选中问题发送到当前对话。",
       msgCopied: "当前视图无绑定对话，已将修复提示复制到剪贴板。",
       msgCopyUnsupported: "当前视图不支持剪贴板写入，请手动复制。",
       msgSavedWs: "工作区配置已保存。", msgSavedGlobal: "全局默认配置已保存。",
       msgGateOn: "已为当前工作区开启 Stop Review Gate。", msgGateOff: "已关闭当前工作区 Stop Review Gate。",
       msgRuntimeUpdated: "环境体检与配额已更新。",
-      authUnauth: "未登录", authMissing: "Codex 未安装", authError: "探测失败",
+      authUnauth: "未登录", authMissing: "Codex 未安装", authError: "探测失败", authChecking: "检测中…",
       authDetailChatgpt: (ws) => (ws ? `ChatGPT 账号登录（${ws}）` : "ChatGPT 账号登录"),
       authDetailApiKey: (p, h) => (h ? `API Key 模式（${p} · ${h}）` : `API Key 模式（${p}）`),
       authDetailCustom: (p, h) => (h ? `自定义 Provider（${p} · ${h}）` : `自定义 Provider（${p}）`),
@@ -518,6 +520,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     detailTab: "findings",
     selectedFindings: new Set(),
     confirmCancelId: null,
+    cancellingJobId: null,
+    busyActions: new Set(),
     analyticsRange: "30d",
     analyticsWorkspace: "",
     wsSortCol: "tokens",
@@ -530,6 +534,11 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     return typeof val === "function" ? val(...args) : val;
   };
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const isBusy = (key) => state.busyActions.has(key);
+  const busyAttrs = (key, extraDisabled = false) =>
+    isBusy(key) ? 'disabled aria-busy="true"' : (extraDisabled ? "disabled" : "");
+  const busyLabel = (key, idleText, busyText) =>
+    isBusy(key) ? `<span class="btn-spinner" aria-hidden="true"></span>${esc(busyText)}` : esc(idleText);
 
   function clearNoticeTimer() {
     if (noticeTimer) {
@@ -652,6 +661,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     if (!auth || typeof auth !== "object") {
       return t("unknown");
     }
+    if (auth.mode === "unknown") { return t("authChecking"); }
     if (auth.mode === "unauthenticated") { return t("authUnauth"); }
     if (auth.mode === "unavailable") { return t("authMissing"); }
     if (auth.mode === "error") { return t("authError"); }
@@ -819,6 +829,34 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     }, activeCount > 0 ? 1800 : 8000);
   }
 
+  let pendingHydrateScope = null;
+  let consoleBrokersLoaded = false;
+
+  function hydratePendingRuntimeIfNeeded(data) {
+    if (IS_DEMO || !data?.runtime?.pending) {
+      return;
+    }
+    const scopeKey = getScopeKey();
+    if (pendingHydrateScope === scopeKey) {
+      return;
+    }
+    pendingHydrateScope = scopeKey;
+    const includeBrokers = state.surface === "console" && state.tab === "runtime";
+    refreshSnapshot(false, {
+      surface: state.surface,
+      workspaceRoot: data.selectedWorkspace,
+      preserveConfigForm: true,
+      allowStaleRuntime: false,
+      includeBrokers
+    })
+      .catch(() => {})
+      .finally(() => {
+        if (pendingHydrateScope === scopeKey) {
+          pendingHydrateScope = null;
+        }
+      });
+  }
+
   async function refreshSnapshot(refreshRuntime = false, options = {}) {
     if (options.isPoll && runtimeRefreshInFlight > 0) {
       return false;
@@ -831,13 +869,26 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     const reqSurface = options.surface ?? state.surface;
     const reqSid = reqSurface === "tasks" ? (state.pinnedSessionId || state.snapshot?.activeSessionId || undefined) : undefined;
     const ws = options.workspaceRoot ?? state.snapshot?.selectedWorkspace ?? undefined;
+    const reqIncludeBrokers =
+      typeof options.includeBrokers === "boolean"
+        ? options.includeBrokers
+        : reqSurface === "console"
+          ? (!options.isPoll || state.tab === "runtime")
+          : false;
+    const snapshotArgs = {
+      surface: reqSurface,
+      session_id: reqSid,
+      workspace_root: ws,
+      refresh_runtime: refreshRuntime
+    };
+    if (options.allowStaleRuntime === true) {
+      snapshotArgs.allow_stale_runtime = true;
+    }
+    if (reqSurface === "console" && !reqIncludeBrokers) {
+      snapshotArgs.include_brokers = false;
+    }
     try {
-      const data = await callTool("codex_panel_snapshot", {
-        surface: reqSurface,
-        session_id: reqSid,
-        workspace_root: ws,
-        refresh_runtime: refreshRuntime
-      });
+      const data = await callTool("codex_panel_snapshot", snapshotArgs);
       if (reqSeq !== snapshotSeq) {
         return false;
       }
@@ -851,11 +902,17 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       if (reqSurface === "tasks" && reqSid !== curSid) {
         return false;
       }
+      if (reqSurface === "console" && reqIncludeBrokers) {
+        consoleBrokersLoaded = true;
+      }
       const scopeChanged = applySnapshot(data);
       if (options.skipMainRender && !scopeChanged) {
         renderHeader();
       } else {
         renderAll({ preserveConfigForm: Boolean(options.preserveConfigForm) && !scopeChanged, isPoll: Boolean(options.isPoll) && !scopeChanged });
+      }
+      if (data?.runtime?.pending && options.allowStaleRuntime === true) {
+        hydratePendingRuntimeIfNeeded(data);
       }
       return true;
     } finally {
@@ -940,7 +997,11 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     const isTasks = state.surface === "tasks";
     document.getElementById("brand-title").textContent = isTasks ? t("brandTasks") : t("brandConsole");
     document.getElementById("topbar-controls").classList.toggle("hidden", isTasks);
-    document.getElementById("btn-refresh").textContent = t("refresh");
+    const refreshBtn = document.getElementById("btn-refresh");
+    const refreshBusy = isBusy("btn-refresh");
+    refreshBtn.innerHTML = busyLabel("btn-refresh", t("refresh"), t("refreshingBtn"));
+    refreshBtn.disabled = refreshBusy;
+    refreshBtn.setAttribute?.("aria-busy", refreshBusy ? "true" : "false");
 
     const tabsEl = document.getElementById("console-tabs");
     const tasksTabsEl = document.getElementById("tasks-tabs");
@@ -963,7 +1024,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     const auth = snap.runtime?.auth || {};
     const authEl = document.getElementById("auth-badge");
     authEl.textContent = formatAuthLabel(auth);
-    authEl.className = `badge ${auth.loggedIn ? (auth.mode === "chatgpt" ? "ok" : "info") : "danger"}`;
+    const authTone = auth.loggedIn ? (auth.mode === "chatgpt" ? "ok" : "info") : auth.mode === "unknown" ? "" : "danger";
+    authEl.className = authTone ? `badge ${authTone}` : "badge";
 
     const qEl = document.getElementById("quota-strip");
     if (isTasks) {
@@ -1025,7 +1087,10 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       detail.rendered ? "1" : "0",
       detail.prompt ? "1" : "0",
       job.executionMode || "",
-      state.confirmCancelId === job.id ? "1" : "0"
+      state.confirmCancelId === job.id ? "1" : "0",
+      state.cancellingJobId === job.id ? "1" : "0",
+      isBusy("send-findings") ? "1" : "0",
+      isBusy("send-report") ? "1" : "0"
     ].join("|");
   }
 
@@ -1041,8 +1106,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
           <div class="controls">
             <button type="button" data-action="select-all-findings">${t("selectAll")}</button>
             <button type="button" data-action="clear-findings">${t("clear")}</button>
-            <button type="button" class="primary" data-action="send-findings" ${selectedCount === 0 ? "disabled" : ""}>
-              ${canMsg ? t("sendFindings") : t("copyFindings")}
+            <button type="button" class="primary" data-action="send-findings" ${busyAttrs("send-findings", selectedCount === 0)}>
+              ${busyLabel("send-findings", canMsg ? t("sendFindings") : t("copyFindings"), t("sending"))}
             </button>
           </div>
         </div>
@@ -1068,6 +1133,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       : `<pre class="pre-box" data-detail-pre="${esc(state.detailTab)}">${esc(getJobDetailPreText(d, state.detailTab))}</pre>`;
 
     const isLive = job.status === "running" || job.status === "queued";
+    const isCancelling = state.cancellingJobId === job.id;
     const layoutKey = buildJobDetailLayoutKey(d);
     return `<div class="card" data-detail-job="${esc(job.id)}" data-detail-tab="${esc(state.detailTab)}" data-detail-layout="${esc(layoutKey)}">
       <div class="card-head">
@@ -1077,8 +1143,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
           <span data-detail-badges>${statusBadge(job)} ${modeBadge(job.executionMode)}</span>
         </div>
         <div class="controls">
-          ${isLive ? `<button type="button" class="danger" data-action="cancel-job" data-job-id="${esc(job.id)}">${state.confirmCancelId === job.id ? t("confirmCancel") : t("cancelJob")}</button>` : ""}
-          ${job.executionMode !== "foreground" && !findings.length && d.rendered ? `<button type="button" class="primary" data-action="send-report">${canMsg ? t("sendReport") : t("copyReport")}</button>` : ""}
+          ${isLive ? `<button type="button" class="danger" data-action="cancel-job" data-job-id="${esc(job.id)}" ${isCancelling ? 'disabled aria-busy="true"' : ""}>${isCancelling ? `<span class="btn-spinner" aria-hidden="true"></span>${t("cancellingJob")}` : (state.confirmCancelId === job.id ? t("confirmCancel") : t("cancelJob"))}</button>` : ""}
+          ${job.executionMode !== "foreground" && !findings.length && d.rendered ? `<button type="button" class="primary" data-action="send-report" ${busyAttrs("send-report")}>${busyLabel("send-report", canMsg ? t("sendReport") : t("copyReport"), t("sending"))}</button>` : ""}
         </div>
       </div>
       <div class="job-meta" data-detail-meta>${buildJobDetailMetaHtml(job)}</div>
@@ -1269,8 +1335,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
         <select id="ws-effort">${effortOpts(wsCfg.defaultReasoningEffort, t("inheritGlobal"))}</select>
       </div>
       <div class="controls">
-        <button type="button" class="primary" data-action="save-ws-config">${t("saveWs")}</button>
-        <button type="button" data-action="clear-ws-overrides">${t("clearWs")}</button>
+        <button type="button" class="primary" data-action="save-ws-config" ${busyAttrs("save-ws-config", isBusy("clear-ws-overrides"))}>${busyLabel("save-ws-config", t("saveWs"), t("saving"))}</button>
+        <button type="button" data-action="clear-ws-overrides" ${busyAttrs("clear-ws-overrides", isBusy("save-ws-config"))}>${busyLabel("clear-ws-overrides", t("clearWs"), t("clearing"))}</button>
       </div>
     </div>
 
@@ -1291,10 +1357,10 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
         <thead><tr><th>${t("colWorkspace")}</th><th>${t("colGate")}</th><th>${t("colModelOverride")}</th><th>${t("colEffortOverride")}</th><th></th></tr></thead>
         <tbody>${customizedWorkspaces.map((ws) => `<tr>
           <td><div><strong>${esc(ws.name)}</strong></div><div class="mono muted">${esc(ws.workspaceRoot)}</div></td>
-          <td><button type="button" class="switch" role="switch" aria-label="${esc(`${t("gateTitle")} - ${ws.name}`)}" aria-checked="${ws.config?.stopReviewGate ? "true" : "false"}" data-action="toggle-ws-row-gate" data-ws="${esc(ws.workspaceRoot)}"></button></td>
+          <td><button type="button" class="switch" role="switch" aria-label="${esc(`${t("gateTitle")} - ${ws.name}`)}" aria-checked="${ws.config?.stopReviewGate ? "true" : "false"}" data-action="toggle-ws-row-gate" data-ws="${esc(ws.workspaceRoot)}" ${busyAttrs(`toggle-ws-row-gate:${ws.workspaceRoot}`)}></button></td>
           <td class="mono">${esc(ws.config?.defaultModel || "—")}</td>
           <td>${esc(ws.config?.defaultReasoningEffort || "—")}</td>
-          <td><button type="button" data-action="reset-ws-row" data-ws="${esc(ws.workspaceRoot)}">${t("resetDefault")}</button></td>
+          <td><button type="button" data-action="reset-ws-row" data-ws="${esc(ws.workspaceRoot)}" ${busyAttrs(`reset-ws-row:${ws.workspaceRoot}`)}>${busyLabel(`reset-ws-row:${ws.workspaceRoot}`, t("resetDefault"), t("resetting"))}</button></td>
         </tr>`).join("")}</tbody>
       </table></div>`}`;
   }
@@ -1325,8 +1391,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
         <div class="muted">${t("langDesc")}</div>
       </div>
       <div class="seg-group" role="group" aria-label="${esc(t("ariaLanguage"))}">
-        <button type="button" class="seg-btn ${state.lang === "en" ? "active" : ""}" aria-pressed="${state.lang === "en" ? "true" : "false"}" data-action="set-lang" data-lang="en">${t("langEn")}</button>
-        <button type="button" class="seg-btn ${state.lang === "zh" ? "active" : ""}" aria-pressed="${state.lang === "zh" ? "true" : "false"}" data-action="set-lang" data-lang="zh">${t("langZh")}</button>
+        <button type="button" class="seg-btn ${state.lang === "en" ? "active" : ""}" aria-pressed="${state.lang === "en" ? "true" : "false"}" data-action="set-lang" data-lang="en" ${busyAttrs("set-lang:en", isBusy("set-lang:zh"))}>${busyLabel("set-lang:en", t("langEn"), t("langEn"))}</button>
+        <button type="button" class="seg-btn ${state.lang === "zh" ? "active" : ""}" aria-pressed="${state.lang === "zh" ? "true" : "false"}" data-action="set-lang" data-lang="zh" ${busyAttrs("set-lang:zh", isBusy("set-lang:en"))}>${busyLabel("set-lang:zh", t("langZh"), t("langZh"))}</button>
       </div>
     </div>
 
@@ -1341,8 +1407,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       </div>
       <div class="muted">${t("apiEffortHint")}</div>
       <div class="controls">
-        <button type="button" class="primary" data-action="save-global-config">${t("saveGlobal")}</button>
-        <button type="button" data-action="clear-global-config">${t("resetGlobal")}</button>
+        <button type="button" class="primary" data-action="save-global-config" ${busyAttrs("save-global-config", isBusy("clear-global-config"))}>${busyLabel("save-global-config", t("saveGlobal"), t("saving"))}</button>
+        <button type="button" data-action="clear-global-config" ${busyAttrs("clear-global-config", isBusy("save-global-config"))}>${busyLabel("clear-global-config", t("resetGlobal"), t("resetting"))}</button>
       </div>
     </div>
 
@@ -1834,7 +1900,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     const auth = snap.runtime?.auth || {};
     const brokers = snap.brokers || [];
     return `<div class="card">
-      <div class="card-head"><span class="card-title">${t("envTitle")}</span><button type="button" data-action="refresh-runtime">${t("recheck")}</button></div>
+      <div class="card-head"><span class="card-title">${t("envTitle")}</span><button type="button" data-action="refresh-runtime" ${busyAttrs("refresh-runtime")}>${busyLabel("refresh-runtime", t("recheck"), t("checking"))}</button></div>
       <div class="table-wrap"><table>
         <tbody>
           <tr><th>Node.js</th><td>${env.node?.available ? `<span class="badge ok">${t("ready")}</span>` : `<span class="badge danger">${t("missing")}</span>`} <span class="mono">${esc(env.node?.detail || "")}</span></td></tr>
@@ -1853,7 +1919,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
           <td><div><strong>${esc(b.workspaceName)}</strong></div><div class="mono muted">${esc(b.workspaceRoot)}</div></td>
           <td>${b.alive ? `<span class="badge ok">${t("running")}</span>` : `<span class="badge warn">${t("stale")}</span>`}</td>
           <td class="mono">${esc(b.pid ?? "—")}</td>
-          <td><button type="button" class="danger" data-action="stop-broker" data-ws="${esc(b.workspaceRoot)}">${b.alive ? t("stopBroker") : t("cleanStale")}</button></td>
+          <td><button type="button" class="danger" data-action="stop-broker" data-ws="${esc(b.workspaceRoot)}" ${busyAttrs(`stop-broker:${b.workspaceRoot}`)}>${busyLabel(`stop-broker:${b.workspaceRoot}`, b.alive ? t("stopBroker") : t("cleanStale"), b.alive ? t("stoppingBroker") : t("cleaningStale"))}</button></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
     </div>`;
@@ -2151,6 +2217,9 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     state.tab = btn.dataset.tab;
     clearSelectedJob();
     renderAll();
+    if (!IS_DEMO && state.tab === "runtime" && state.snapshot && (!consoleBrokersLoaded || state.snapshot.runtime?.pending)) {
+      refreshSnapshot(false, { surface: "console", preserveConfigForm: true, includeBrokers: true }).catch(() => {});
+    }
   });
 
   document.getElementById("tasks-tabs").addEventListener("click", (ev) => {
@@ -2179,6 +2248,9 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
   }
 
   document.getElementById("btn-refresh").addEventListener("click", async () => {
+    if (isBusy("btn-refresh")) { return; }
+    state.busyActions.add("btn-refresh");
+    renderHeader();
     const token = showNotice(t("refreshing"), { autoHideMs: null });
     try {
       const reqScope = getScopeKey();
@@ -2193,6 +2265,9 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       }
     } catch (e) {
       showNotice(e.message, true);
+    } finally {
+      state.busyActions.delete("btn-refresh");
+      renderHeader();
     }
   });
 
@@ -2224,12 +2299,35 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
         if (act === "back-list") { clearSelectedJob(); renderMain(); }
         else if (act === "select-all-findings") { state.selectedFindings = new Set((state.detail?.findings || []).map((f) => f.index)); renderMain(); }
         else if (act === "clear-findings") { state.selectedFindings.clear(); renderMain(); }
-        else if (act === "send-findings") { await sendToConversation(buildFixPromptFromFindings()); }
-        else if (act === "send-report") { await sendToConversation(`${t("reportHeader")}\n\n${state.detail.rendered}`); }
+        else if (act === "send-findings") {
+          if (isBusy("send-findings")) { return; }
+          state.busyActions.add("send-findings");
+          renderMain();
+          try {
+            await sendToConversation(buildFixPromptFromFindings());
+          } finally {
+            state.busyActions.delete("send-findings");
+            renderMain();
+          }
+        }
+        else if (act === "send-report") {
+          if (isBusy("send-report")) { return; }
+          state.busyActions.add("send-report");
+          renderMain();
+          try {
+            await sendToConversation(`${t("reportHeader")}\n\n${state.detail.rendered}`);
+          } finally {
+            state.busyActions.delete("send-report");
+            renderMain();
+          }
+        }
         else if (act === "cancel-job") {
           const jid = actionBtn.dataset.jobId;
+          if (state.cancellingJobId === jid) { return; }
           if (state.confirmCancelId !== jid) { state.confirmCancelId = jid; renderMain(); return; }
           state.confirmCancelId = null;
+          state.cancellingJobId = jid;
+          renderMain();
           const jobWs = state.detail?.job?.workspaceRoot || null;
           const sid = state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot?.activeSessionId || undefined) : undefined;
           const cancelArgs = {
@@ -2246,6 +2344,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
           try {
             res = await callTool("codex_panel_cancel_job", cancelArgs);
           } catch (cancelErr) {
+            if (state.cancellingJobId === jid) { state.cancellingJobId = null; }
             const payload = cancelErr?.structuredContent;
             if (payload?.snapshot && applyActionSnapshot(payload.snapshot, reqScope)) {
               await loadJobDetail(jid, true).catch(() => renderMain());
@@ -2255,86 +2354,180 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
             showNotice(formatActionMessage(payload?.action) || cancelErr.message, true);
             return;
           }
+          if (state.cancellingJobId === jid) { state.cancellingJobId = null; }
           if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+            renderMain();
             return;
           }
           await loadJobDetail(jid, true);
           showNotice(formatActionMessage(res.action), res.action?.cancelled === false);
         } else if (act === "save-ws-config" || act === "clear-ws-overrides") {
+          if (isBusy("save-ws-config") || isBusy("clear-ws-overrides")) { return; }
           const clear = act === "clear-ws-overrides";
           const stopGate = document.getElementById("toggle-stop-gate")?.getAttribute("aria-checked") === "true";
-          const res = await callTool("codex_panel_save_config", {
-            scope: "workspace", surface: state.surface,
-            session_id: state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot.activeSessionId) : undefined,
-            workspace_root: state.snapshot.selectedWorkspace, stop_review_gate: stopGate,
-            default_model: clear ? null : readModelFieldValue("ws"),
-            default_reasoning_effort: clear ? null : (document.getElementById("ws-effort")?.value || null)
-          });
-          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
-            return;
+          const nextModel = clear ? null : readModelFieldValue("ws");
+          const nextEffort = clear ? null : (document.getElementById("ws-effort")?.value || null);
+          state.busyActions.add(act);
+          actionBtn.disabled = true;
+          actionBtn.setAttribute?.("aria-busy", "true");
+          actionBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>${esc(clear ? t("clearing") : t("saving"))}`;
+          try {
+            const res = await callTool("codex_panel_save_config", {
+              scope: "workspace", surface: state.surface,
+              session_id: state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot.activeSessionId) : undefined,
+              workspace_root: state.snapshot.selectedWorkspace, stop_review_gate: stopGate,
+              default_model: nextModel,
+              default_reasoning_effort: nextEffort
+            });
+            state.busyActions.delete(act);
+            if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+              renderAll();
+              return;
+            }
+            renderAll(); showNotice(t("msgSavedWs"));
+          } catch (err) {
+            state.busyActions.delete(act);
+            renderAll();
+            throw err;
           }
-          renderAll(); showNotice(t("msgSavedWs"));
         } else if (act === "toggle-ws-row-gate") {
+          const wsKey = `toggle-ws-row-gate:${actionBtn.dataset.ws}`;
+          if (isBusy(wsKey)) { return; }
           const next = actionBtn.getAttribute("aria-checked") !== "true";
-          const res = await callTool("codex_panel_save_config", {
-            scope: "workspace", surface: "console", workspace_root: actionBtn.dataset.ws, stop_review_gate: next
-          });
-          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
-            return;
+          state.busyActions.add(wsKey);
+          renderMain({ preserveConfigForm: true });
+          try {
+            const res = await callTool("codex_panel_save_config", {
+              scope: "workspace", surface: "console", workspace_root: actionBtn.dataset.ws, stop_review_gate: next
+            });
+            state.busyActions.delete(wsKey);
+            if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+              renderMain({ preserveConfigForm: true });
+              return;
+            }
+            renderAll({ preserveConfigForm: true }); showNotice(next ? t("msgGateOn") : t("msgGateOff"));
+          } catch (err) {
+            state.busyActions.delete(wsKey);
+            renderMain({ preserveConfigForm: true });
+            throw err;
           }
-          renderAll({ preserveConfigForm: true }); showNotice(next ? t("msgGateOn") : t("msgGateOff"));
         } else if (act === "reset-ws-row") {
-          const res = await callTool("codex_panel_save_config", {
-            scope: "workspace", surface: "console", workspace_root: actionBtn.dataset.ws,
-            stop_review_gate: false, default_model: null, default_reasoning_effort: null
-          });
-          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
-            return;
+          const wsKey = `reset-ws-row:${actionBtn.dataset.ws}`;
+          if (isBusy(wsKey)) { return; }
+          state.busyActions.add(wsKey);
+          renderMain({ preserveConfigForm: true });
+          try {
+            const res = await callTool("codex_panel_save_config", {
+              scope: "workspace", surface: "console", workspace_root: actionBtn.dataset.ws,
+              stop_review_gate: false, default_model: null, default_reasoning_effort: null
+            });
+            state.busyActions.delete(wsKey);
+            if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+              renderMain({ preserveConfigForm: true });
+              return;
+            }
+            renderAll({ preserveConfigForm: true }); showNotice(t("msgResetWs"));
+          } catch (err) {
+            state.busyActions.delete(wsKey);
+            renderMain({ preserveConfigForm: true });
+            throw err;
           }
-          renderAll({ preserveConfigForm: true }); showNotice(t("msgResetWs"));
         } else if (act === "set-lang") {
           const nextLang = actionBtn.dataset.lang === "zh" ? "zh" : "en";
-          if (nextLang === state.lang) { return; }
-          const res = await callTool("codex_panel_save_config", {
-            scope: "global", surface: "console", workspace_root: state.snapshot.selectedWorkspace, language: nextLang
-          });
-          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
-            return;
+          if (nextLang === state.lang || isBusy("set-lang:en") || isBusy("set-lang:zh")) { return; }
+          const langKey = `set-lang:${nextLang}`;
+          state.busyActions.add(langKey);
+          renderMain();
+          try {
+            const res = await callTool("codex_panel_save_config", {
+              scope: "global", surface: "console", workspace_root: state.snapshot.selectedWorkspace, language: nextLang
+            });
+            state.busyActions.delete(langKey);
+            if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+              renderAll();
+              return;
+            }
+            renderAll(); showNotice(t("msgSavedGlobal"));
+          } catch (err) {
+            state.busyActions.delete(langKey);
+            renderAll();
+            throw err;
           }
-          renderAll(); showNotice(t("msgSavedGlobal"));
         } else if (act === "save-global-config" || act === "clear-global-config") {
+          if (isBusy("save-global-config") || isBusy("clear-global-config")) { return; }
           const clear = act === "clear-global-config";
-          const res = await callTool("codex_panel_save_config", {
-            scope: "global", surface: "console", workspace_root: state.snapshot.selectedWorkspace,
-            language: state.lang,
-            default_model: clear ? null : readModelFieldValue("global"),
-            default_reasoning_effort: clear ? null : (document.getElementById("global-effort")?.value || null)
-          });
-          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
-            return;
+          const nextModel = clear ? null : readModelFieldValue("global");
+          const nextEffort = clear ? null : (document.getElementById("global-effort")?.value || null);
+          state.busyActions.add(act);
+          actionBtn.disabled = true;
+          actionBtn.setAttribute?.("aria-busy", "true");
+          actionBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>${esc(clear ? t("resetting") : t("saving"))}`;
+          try {
+            const res = await callTool("codex_panel_save_config", {
+              scope: "global", surface: "console", workspace_root: state.snapshot.selectedWorkspace,
+              language: state.lang,
+              default_model: nextModel,
+              default_reasoning_effort: nextEffort
+            });
+            state.busyActions.delete(act);
+            if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+              renderAll();
+              return;
+            }
+            renderAll(); showNotice(t("msgSavedGlobal"));
+          } catch (err) {
+            state.busyActions.delete(act);
+            renderAll();
+            throw err;
           }
-          renderAll(); showNotice(t("msgSavedGlobal"));
         } else if (act === "refresh-runtime") {
-          const applied = await refreshSnapshot(true);
-          if (applied) {
-            showNotice(t("msgRuntimeUpdated"));
+          if (isBusy("refresh-runtime")) { return; }
+          state.busyActions.add("refresh-runtime");
+          renderMain();
+          try {
+            const applied = await refreshSnapshot(true);
+            state.busyActions.delete("refresh-runtime");
+            renderMain();
+            if (applied) {
+              showNotice(t("msgRuntimeUpdated"));
+            }
+          } catch (err) {
+            state.busyActions.delete("refresh-runtime");
+            renderMain();
+            throw err;
           }
         }
         else if (act === "stop-broker") {
-          const res = await callTool("codex_panel_stop_broker", { workspace_root: actionBtn.dataset.ws });
-          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
-            return;
+          const brokerKey = `stop-broker:${actionBtn.dataset.ws}`;
+          if (isBusy(brokerKey)) { return; }
+          state.busyActions.add(brokerKey);
+          renderMain();
+          try {
+            const res = await callTool("codex_panel_stop_broker", { workspace_root: actionBtn.dataset.ws });
+            state.busyActions.delete(brokerKey);
+            if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+              renderAll();
+              return;
+            }
+            renderAll(); showNotice(formatActionMessage(res.action));
+          } catch (err) {
+            state.busyActions.delete(brokerKey);
+            renderMain();
+            throw err;
           }
-          renderAll(); showNotice(formatActionMessage(res.action));
         }
       } catch (e) { showNotice(e.message, true); }
       return;
     }
     const toggleBtn = ev.target.closest("#toggle-stop-gate");
     if (toggleBtn) {
+      if (isBusy("toggle-stop-gate")) { return; }
       const reqScope = getScopeKey();
       const prev = toggleBtn.getAttribute("aria-checked") === "true";
       const next = !prev;
+      state.busyActions.add("toggle-stop-gate");
+      toggleBtn.disabled = true;
+      toggleBtn.setAttribute("aria-busy", "true");
       toggleBtn.setAttribute("aria-checked", next ? "true" : "false");
       try {
         const res = await callTool("codex_panel_save_config", {
@@ -2342,11 +2535,17 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
           session_id: state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot.activeSessionId) : undefined,
           workspace_root: state.snapshot.selectedWorkspace, stop_review_gate: next
         });
+        state.busyActions.delete("toggle-stop-gate");
+        toggleBtn.disabled = false;
+        toggleBtn.setAttribute("aria-busy", "false");
         if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
           return;
         }
         renderAll({ preserveConfigForm: true }); showNotice(next ? t("msgGateOn") : t("msgGateOff"));
       } catch (e) {
+        state.busyActions.delete("toggle-stop-gate");
+        toggleBtn.disabled = false;
+        toggleBtn.setAttribute("aria-busy", "false");
         toggleBtn.setAttribute("aria-checked", prev ? "true" : "false");
         showNotice(e.message, true);
       }
@@ -2518,10 +2717,12 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
         }
         renderAll({ preserveConfigForm: !data.initialDetail && !scopeChanged });
         schedulePoll();
+        hydratePendingRuntimeIfNeeded(data);
       } else if (data?.surface === "console" && data?.requiresSnapshotRefresh) {
         const surfaceChanged = state.surface !== "console";
         state.surface = "console";
         state.pinnedSessionId = null;
+        consoleBrokersLoaded = false;
         if (surfaceChanged) {
           state.snapshot = null;
           clearSelectedJob();
@@ -2541,7 +2742,13 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
         if (surfaceChanged) {
           renderMain();
         }
-        refreshSnapshot(false, { surface: "console", workspaceRoot: data.selectedWorkspace, preserveConfigForm: !surfaceChanged })
+        refreshSnapshot(false, {
+          surface: "console",
+          workspaceRoot: data.selectedWorkspace,
+          preserveConfigForm: !surfaceChanged,
+          allowStaleRuntime: true,
+          includeBrokers: state.tab === "runtime"
+        })
           .then((applied) => {
             if (applied) {
               schedulePoll();

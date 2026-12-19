@@ -1563,6 +1563,12 @@ test("monitor UI rolls back failed stop-gate toggle, resets cancel confirm on fa
   await Promise.all(mainClicks.map((fn) => fn({ target: { closest: (sel) => (sel === "[data-action]" ? cancelBtn : null) } })));
   assert.ok(live.els.get("main").innerHTML.includes("Click Again to Confirm"));
   const cancelDone = Promise.all(mainClicks.map((fn) => fn({ target: { closest: (sel) => (sel === "[data-action]" ? cancelBtn : null) } })));
+  assert.ok(live.els.get("main").innerHTML.includes("btn-spinner"));
+  assert.ok(live.els.get("main").innerHTML.includes("Cancelling…"));
+  assert.ok(live.els.get("main").innerHTML.includes('disabled aria-busy="true"'));
+  const postedCountDuringCancel = live.posted.length;
+  await Promise.all(mainClicks.map((fn) => fn({ target: { closest: (sel) => (sel === "[data-action]" ? cancelBtn : null) } })));
+  assert.equal(live.posted.length, postedCountDuringCancel);
   const cancelReq = live.posted.findLast((m) => m.params?.name === "codex_panel_cancel_job");
   live.deliver({ jsonrpc: "2.0", id: cancelReq.id, result: { isError: true, content: [{ type: "text", text: "broker busy" }], structuredContent: { snapshot: snap, action: { failed: true, message: "broker busy" } } } });
   await new Promise((r) => setImmediate(r));
@@ -1572,6 +1578,7 @@ test("monitor UI rolls back failed stop-gate toggle, resets cancel confirm on fa
   }
   await cancelDone;
   assert.equal(live.els.get("main").innerHTML.includes("Click Again to Confirm"), false);
+  assert.equal(live.els.get("main").innerHTML.includes("Cancelling…"), false);
 });
 
 test("Stop review gate hook records running and failed telemetry when Codex review throws or fails", async () => {
@@ -1715,4 +1722,155 @@ test("cancel race persists turn metadata, stopped broker avoids zombie job, quot
     assert.equal(backtickFindings[0].line_start, 10);
     assert.equal(backtickFindings[0].line_end, 20);
   });
+});
+
+test("cold-start fast path defers blocking runtime probe and UI auto-hydrates pending runtime", async () => {
+  clearRuntimeCache();
+  await withTempStateRoot(async (tmpDir) => {
+    const ws = path.join(tmpDir, "repo-fast");
+    fs.mkdirSync(path.join(ws, ".git"), { recursive: true });
+    const nested = path.join(ws, "packages", "app");
+    fs.mkdirSync(nested, { recursive: true });
+
+    let connectCount = 0;
+    const deferred = await probeCodexRuntime(ws, {
+      allowStaleRuntime: true,
+      connectClient: async () => {
+        connectCount += 1;
+        throw new Error("should not connect during deferred stale probe");
+      }
+    });
+    assert.equal(connectCount, 0);
+    assert.equal(deferred.pending, true);
+    assert.equal(deferred.auth.mode, "unknown");
+
+    const tasksRes = await handleMcpMessage({
+      jsonrpc: "2.0",
+      id: 60,
+      method: "tools/call",
+      params: { name: "codex_tasks", arguments: { session_id: "sess-fast", workspace_root: nested } }
+    });
+    assert.equal(tasksRes.result?.isError, undefined);
+    assert.equal(tasksRes.result.structuredContent.selectedWorkspace, ws);
+    assert.equal(tasksRes.result.structuredContent.runtime?.pending, true);
+
+    const html = fs.readFileSync(path.resolve("ui/monitor.html"), "utf8");
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const makeEl = (id = "") => {
+      const classes = new Set(["topbar-controls", "console-tabs", "tasks-tabs", "quota-strip", "notice"].includes(id) ? ["hidden"] : []);
+      const listeners = new Map();
+      const children = new Map();
+      return {
+        id,
+        innerHTML: "",
+        textContent: "",
+        dataset: {},
+        style: { setProperty() {}, removeProperty() {} },
+        className: "",
+        classList: {
+          add: (c) => classes.add(c),
+          remove: (c) => classes.delete(c),
+          contains: (c) => classes.has(c),
+          toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : force ? classes.add(c) : classes.delete(c))
+        },
+        addEventListener: (type, fn) => {
+          if (!listeners.has(type)) {
+            listeners.set(type, []);
+          }
+          listeners.get(type).push(fn);
+        },
+        querySelector: (sel) => {
+          if (!children.has(sel)) {
+            children.set(sel, makeEl(sel));
+          }
+          return children.get(sel);
+        },
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ height: 400 }),
+        closest: () => null
+      };
+    };
+    const els = new Map();
+    for (const id of ["brand-title", "auth-badge", "topbar-controls", "btn-refresh", "quota-strip", "console-tabs", "tasks-tabs", "notice", "main"]) {
+      els.set(id, makeEl(id));
+    }
+    const posted = [];
+    const winListeners = [];
+    const parentWin = { postMessage: (msg) => posted.push(msg) };
+    const sandbox = {
+      URLSearchParams,
+      location: { search: "" },
+      navigator: {},
+      console,
+      Date,
+      Math,
+      JSON,
+      Set,
+      Map,
+      Promise,
+      Error,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      RegExp,
+      setTimeout: () => ({ cleared: false }),
+      clearTimeout: () => {},
+      document: {
+        documentElement: { dataset: {}, lang: "en", clientWidth: 600, style: { setProperty() {}, removeProperty() {} } },
+        body: makeEl("body"),
+        activeElement: null,
+        getElementById: (id) => els.get(id) ?? null,
+        querySelectorAll: () => []
+      },
+      window: {
+        parent: parentWin,
+        addEventListener: (type, fn) => {
+          if (type === "message") {
+            winListeners.push(fn);
+          }
+        }
+      }
+    };
+    sandbox.window.window = sandbox.window;
+    vm.runInNewContext(script, sandbox);
+    const deliver = (data) => {
+      for (const fn of winListeners) {
+        fn({ source: parentWin, origin: "null", data });
+      }
+    };
+
+    // 1. tasks 首屏收到 runtime.pending === true 时，徽章为中性态并自动触发静默补刷。
+    deliver({
+      jsonrpc: "2.0",
+      method: "ui/notifications/tool-result",
+      params: { structuredContent: tasksRes.result.structuredContent }
+    });
+    assert.equal(els.get("auth-badge").textContent, "Checking…");
+    assert.equal(els.get("auth-badge").className, "badge");
+    const hydrateReq = posted.findLast((m) => m.method === "tools/call" && m.params?.name === "codex_panel_snapshot");
+    assert.equal(hydrateReq?.params?.arguments?.surface, "tasks");
+    assert.equal(hydrateReq?.params?.arguments?.allow_stale_runtime, undefined);
+
+    // 2. console 收到 requiresSnapshotRefresh 后，首屏使用快路径（allow_stale_runtime: true + include_brokers: false）。
+    deliver({
+      jsonrpc: "2.0",
+      method: "ui/notifications/tool-result",
+      params: {
+        structuredContent: {
+          surface: "console",
+          initialTab: "config",
+          selectedWorkspace: ws,
+          language: "en",
+          requiresSnapshotRefresh: true
+        }
+      }
+    });
+    const consoleFastReq = posted.findLast((m) => m.method === "tools/call" && m.params?.name === "codex_panel_snapshot");
+    assert.equal(consoleFastReq?.params?.arguments?.surface, "console");
+    assert.equal(consoleFastReq?.params?.arguments?.allow_stale_runtime, true);
+    assert.equal(consoleFastReq?.params?.arguments?.include_brokers, false);
+  });
+  clearRuntimeCache();
 });

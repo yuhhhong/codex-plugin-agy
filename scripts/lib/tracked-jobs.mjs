@@ -236,9 +236,16 @@ export async function runTrackedJob(job, runner, options = {}) {
   };
   const { prompt: _prompt, request: _request, ...indexedRunningRecord } = runningRecord;
   let cancelledBeforeStart = false;
+  let alreadyClaimedByOtherWorker = false;
   updateState(job.workspaceRoot, (state) => {
     const idx = state.jobs.findIndex((entry) => entry.id === job.id);
     const existing = idx === -1 ? null : state.jobs[idx];
+    if (existing && (existing.status === "running" || existing.status === "completed" || existing.status === "failed")) {
+      if (existing.status !== "running" || (Number.isInteger(existing.pid) && existing.pid > 0 && existing.pid !== process.pid)) {
+        alreadyClaimedByOtherWorker = true;
+        return;
+      }
+    }
     if (existing && (existing.status === "cancelled" || existing.cancelRequestedAt)) {
       cancelledBeforeStart = true;
       const completedAt = existing.completedAt ?? nowIso();
@@ -270,6 +277,10 @@ export async function runTrackedJob(job, runner, options = {}) {
     }
     writeJobFile(job.workspaceRoot, job.id, runningRecord);
   });
+  if (alreadyClaimedByOtherWorker) {
+    appendLogLine(runningRecord.logFile, `Skipped duplicate worker execution for PID ${process.pid} because job is already claimed.`);
+    return null;
+  }
   if (cancelledBeforeStart) {
     appendLogLine(runningRecord.logFile, "Skipped execution because job was cancelled before start.");
     return null;

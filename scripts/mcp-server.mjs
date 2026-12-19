@@ -14,6 +14,8 @@ import {
   savePluginConfigAction,
   stopBrokerAction
 } from "./lib/monitor-data.mjs";
+import { probeCodexRuntime } from "./lib/codex-runtime.mjs";
+import { startHostLauncher } from "./lib/host-launcher.mjs";
 
 const ROOT_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const PLUGIN_MANIFEST = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "plugin.json"), "utf8"));
@@ -89,6 +91,8 @@ export const MCP_TOOLS = [
         workspace_root: { type: "string" },
         filter_workspace: { type: "boolean", default: false },
         refresh_runtime: { type: "boolean", default: false },
+        allow_stale_runtime: { type: "boolean", default: false },
+        include_brokers: { type: "boolean" },
         limit: { type: "integer", minimum: 1, maximum: 200, default: 120 }
       }
     }
@@ -160,13 +164,31 @@ export const MCP_TOOLS = [
   }
 ];
 
+const MONITOR_HTML_CACHE = { htmlPath: null, mtimeMs: -1, size: -1, text: null };
+
 function readMonitorHtml() {
   const overridePath = process.env.CODEX_MONITOR_HTML;
   const htmlPath = overridePath ? path.resolve(overridePath) : path.join(ROOT_DIR, "ui", "monitor.html");
-  if (!fs.existsSync(htmlPath)) {
+  let stat;
+  try {
+    stat = fs.statSync(htmlPath);
+  } catch {
     throw new Error(`Monitor UI file not found: ${htmlPath}`);
   }
-  return fs.readFileSync(htmlPath, "utf8");
+  if (
+    MONITOR_HTML_CACHE.htmlPath === htmlPath &&
+    MONITOR_HTML_CACHE.mtimeMs === stat.mtimeMs &&
+    MONITOR_HTML_CACHE.size === stat.size &&
+    typeof MONITOR_HTML_CACHE.text === "string"
+  ) {
+    return MONITOR_HTML_CACHE.text;
+  }
+  const text = fs.readFileSync(htmlPath, "utf8");
+  MONITOR_HTML_CACHE.htmlPath = htmlPath;
+  MONITOR_HTML_CACHE.mtimeMs = stat.mtimeMs;
+  MONITOR_HTML_CACHE.size = stat.size;
+  MONITOR_HTML_CACHE.text = text;
+  return text;
 }
 
 function extractMetaSessionId(meta) {
@@ -208,22 +230,28 @@ function makeToolResult(structuredContent, textSummary, isError = false) {
   };
 }
 
+let backgroundRefreshEnabled = false;
+
 async function executeToolCall(name, args = {}, deps = {}, meta = null) {
   const buildSnapshotFn = deps.buildMonitorSnapshot ?? buildMonitorSnapshot;
   const getJobDetailFn = deps.getJobDetail ?? getJobDetail;
   const saveConfigFn = deps.savePluginConfigAction ?? savePluginConfigAction;
   const cancelJobFn = deps.cancelJobAction ?? cancelJobAction;
   const stopBrokerFn = deps.stopBrokerAction ?? stopBrokerAction;
+  const allowBackgroundRefresh = deps.backgroundRefreshRuntime ?? backgroundRefreshEnabled;
   const metaSessionId = extractMetaSessionId(meta);
   const argSessionId = typeof args.session_id === "string" && args.session_id.trim() ? args.session_id.trim() : null;
   const resolvedSessionId = metaSessionId || argSessionId || null;
 
   switch (name) {
     case "codex_console": {
+      const refreshRuntime = Boolean(args.refresh_runtime);
       const snapshot = await buildSnapshotFn({
         surface: "console",
         workspaceRoot: args.workspace_root,
-        refreshRuntime: Boolean(args.refresh_runtime),
+        refreshRuntime,
+        allowStaleRuntime: !refreshRuntime,
+        backgroundRefreshRuntime: !refreshRuntime && allowBackgroundRefresh,
         analyticsMode: "summary",
         includeBrokers: false
       });
@@ -245,11 +273,14 @@ async function executeToolCall(name, args = {}, deps = {}, meta = null) {
       return makeToolResult(payload, summarizeSnapshotForModel(snapshot, "console"));
     }
     case "codex_tasks": {
+      const refreshRuntime = Boolean(args.refresh_runtime);
       const snapshot = await buildSnapshotFn({
         surface: "tasks",
         sessionId: resolvedSessionId,
         workspaceRoot: args.workspace_root,
-        refreshRuntime: Boolean(args.refresh_runtime),
+        refreshRuntime,
+        allowStaleRuntime: !refreshRuntime,
+        backgroundRefreshRuntime: !refreshRuntime && allowBackgroundRefresh,
         analyticsMode: "none"
       });
       const initialJob = args.job_id
@@ -267,12 +298,18 @@ async function executeToolCall(name, args = {}, deps = {}, meta = null) {
     }
     case "codex_panel_snapshot": {
       const surface = args.surface === "tasks" ? "tasks" : "console";
+      const refreshRuntime = Boolean(args.refresh_runtime);
+      const allowStaleRuntime = !refreshRuntime && Boolean(args.allow_stale_runtime);
+      const includeBrokers = typeof args.include_brokers === "boolean" ? args.include_brokers : surface === "console";
       const snapshot = await buildSnapshotFn({
         surface,
         sessionId: surface === "tasks" ? resolvedSessionId : null,
         workspaceRoot: args.workspace_root,
         filterWorkspace: Boolean(args.filter_workspace),
-        refreshRuntime: Boolean(args.refresh_runtime),
+        refreshRuntime,
+        allowStaleRuntime,
+        backgroundRefreshRuntime: allowStaleRuntime && allowBackgroundRefresh,
+        includeBrokers,
         analyticsMode: surface === "tasks" ? "none" : "records",
         limit: args.limit
       });
@@ -302,7 +339,9 @@ async function executeToolCall(name, args = {}, deps = {}, meta = null) {
         surface: nextSurface,
         sessionId: nextSurface === "tasks" ? resolvedSessionId : null,
         workspaceRoot: args.workspace_root,
-        analyticsMode: nextSurface === "tasks" ? "none" : "records"
+        analyticsMode: nextSurface === "tasks" ? "none" : "records",
+        allowStaleRuntime: true,
+        includeBrokers: false
       });
       return makeToolResult({ saved: result, snapshot }, "Plugin configuration saved.");
     }
@@ -316,7 +355,8 @@ async function executeToolCall(name, args = {}, deps = {}, meta = null) {
         surface,
         sessionId: surface === "tasks" ? resolvedSessionId : null,
         workspaceRoot: args.workspace_root,
-        analyticsMode: surface === "tasks" ? "none" : "records"
+        analyticsMode: surface === "tasks" ? "none" : "records",
+        allowStaleRuntime: true
       });
       return makeToolResult({ action: result, snapshot }, result.message, Boolean(result?.failed));
     }
@@ -325,7 +365,7 @@ async function executeToolCall(name, args = {}, deps = {}, meta = null) {
       const snapshot = await buildSnapshotFn({
         surface: "console",
         workspaceRoot: args.workspace_root,
-        refreshRuntime: true,
+        allowStaleRuntime: true,
         analyticsMode: "records"
       });
       return makeToolResult({ action: result, snapshot }, result.message);
@@ -451,6 +491,55 @@ export async function handleMcpMessage(msg, deps = {}) {
 }
 
 function startStdioServer() {
+  let hostLauncher = null;
+  let hostLauncherPromise = null;
+  if (process.env.CODEX_COMPANION_DISABLE_HOST_LAUNCHER !== "1") {
+    hostLauncherPromise = startHostLauncher()
+      .then((instance) => {
+        hostLauncher = instance;
+        return instance;
+      })
+      .catch((error) => {
+        process.stderr.write(`[codex-monitor-mcp] Host launcher unavailable: ${error instanceof Error ? error.message : String(error)}\n`);
+        return null;
+      });
+  }
+
+  let prewarmTimer = null;
+  if (process.env.CODEX_COMPANION_DISABLE_PREWARM !== "1") {
+    backgroundRefreshEnabled = true;
+    prewarmTimer = setTimeout(() => {
+      prewarmTimer = null;
+      try {
+        readMonitorHtml();
+      } catch {
+        // 忽略预热读取 UI 失败。
+      }
+      void probeCodexRuntime(process.cwd(), { includeQuota: true }).catch(() => {});
+    }, 250);
+    prewarmTimer.unref?.();
+  }
+
+  let shuttingDown = false;
+  const shutdownLauncher = async () => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    if (prewarmTimer) {
+      clearTimeout(prewarmTimer);
+      prewarmTimer = null;
+    }
+    try {
+      const instance = hostLauncher ?? (hostLauncherPromise ? await hostLauncherPromise : null);
+      if (instance) {
+        await instance.close();
+      }
+    } catch {
+      // 忽略退出阶段宿主启动器清理异常。
+    }
+  };
+
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (line) => {
     const trimmed = line.trim();
@@ -473,6 +562,16 @@ function startStdioServer() {
       .catch((error) => {
         process.stderr.write(`[codex-monitor-mcp] Unhandled error: ${error instanceof Error ? error.message : String(error)}\n`);
       });
+  });
+
+  rl.on("close", () => {
+    void shutdownLauncher();
+  });
+  process.once("SIGINT", () => {
+    void shutdownLauncher().finally(() => process.exit(0));
+  });
+  process.once("SIGTERM", () => {
+    void shutdownLauncher().finally(() => process.exit(0));
   });
 }
 

@@ -6,7 +6,8 @@ import process from "node:process";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "./broker-endpoint.mjs";
-import { readProcessCommandLine } from "./process.mjs";
+import { trySpawnBrokerViaHost, tryStopBrokerViaHost } from "./host-launcher.mjs";
+import { readProcessCommandLine, terminateProcessTree } from "./process.mjs";
 import { resolveStateDir } from "./state.mjs";
 
 export const PID_FILE_ENV = "CODEX_COMPANION_APP_SERVER_PID_FILE";
@@ -122,14 +123,19 @@ export function isOwnedBrokerProcess(pid, session, options = {}) {
 
 export function spawnBrokerProcess({ scriptPath, cwd, endpoint, pidFile, logFile, env = process.env }) {
   const logFd = fs.openSync(logFile, "a");
-  const child = spawn(process.execPath, [scriptPath, "serve", "--endpoint", endpoint, "--cwd", cwd, "--pid-file", pidFile], {
-    cwd,
-    env,
-    detached: true,
-    stdio: ["ignore", logFd, logFd]
-  });
+  let child;
+  try {
+    child = spawn(process.execPath, [scriptPath, "serve", "--endpoint", endpoint, "--cwd", cwd, "--pid-file", pidFile], {
+      cwd,
+      env,
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
+      windowsHide: true
+    });
+  } finally {
+    fs.closeSync(logFd);
+  }
   child.unref();
-  fs.closeSync(logFd);
   return child;
 }
 
@@ -163,7 +169,7 @@ function safeUnlink(filePath) {
   try {
     fs.unlinkSync(filePath);
   } catch (error) {
-    if (error?.code !== "ENOENT") {
+    if (error?.code !== "ENOENT" && error?.code !== "EBUSY" && error?.code !== "EPERM") {
       throw error;
     }
   }
@@ -171,6 +177,18 @@ function safeUnlink(filePath) {
 
 export function clearBrokerSession(cwd) {
   safeUnlink(resolveBrokerStateFile(cwd));
+}
+
+function readBrokerPidFile(pidFile) {
+  if (!pidFile || !fs.existsSync(pidFile)) {
+    return null;
+  }
+  try {
+    const parsedPid = Number(fs.readFileSync(pidFile, "utf8").trim());
+    return Number.isInteger(parsedPid) && parsedPid > 0 ? parsedPid : null;
+  } catch {
+    return null;
+  }
 }
 
 async function isBrokerEndpointReady(endpoint) {
@@ -211,34 +229,68 @@ export async function ensureBrokerSession(cwd, options = {}) {
     options.scriptPath ??
     fileURLToPath(new URL("../app-server-broker.mjs", import.meta.url));
 
-  const child = spawnBrokerProcess({
-    scriptPath,
-    cwd,
-    endpoint,
-    pidFile,
-    logFile,
-    env: options.env ?? process.env
-  });
+  const spawnEnv = options.env ?? process.env;
+  const trySpawnBroker = options.trySpawnBroker ?? trySpawnBrokerViaHost;
+  const tryStopBroker = options.tryStopBroker ?? tryStopBrokerViaHost;
+  const delegated = options.scriptPath
+    ? null
+    : await trySpawnBroker({ cwd, endpoint, pidFile, logFile, env: spawnEnv });
+  const child =
+    delegated?.status === "uncertain"
+      ? { pid: null }
+      : delegated?.pid
+        ? { pid: delegated.pid }
+        : spawnBrokerProcess({
+            scriptPath,
+            cwd,
+            endpoint,
+            pidFile,
+            logFile,
+            env: spawnEnv
+          });
 
-  const ready = await waitForBrokerEndpoint(endpoint, options.timeoutMs ?? 2000);
+  const defaultTimeoutMs = (options.platform ?? process.platform) === "win32" ? 3500 : 2000;
+  const ready = await waitForBrokerEndpoint(endpoint, options.timeoutMs ?? defaultTimeoutMs);
   if (!ready) {
+    let cleanupPid = child.pid ?? readBrokerPidFile(pidFile);
+    let stopped = await sendBrokerShutdown(endpoint, 500).catch(() => false);
+    if (!stopped && delegated?.delegated) {
+      const hostStop = await tryStopBroker({ endpoint, env: spawnEnv, timeoutMs: 1200 }).catch(() => null);
+      if (hostStop?.pid && !cleanupPid) {
+        cleanupPid = hostStop.pid;
+      }
+      if (hostStop?.stopped) {
+        stopped = true;
+      }
+    }
+    if (!cleanupPid) {
+      cleanupPid = readBrokerPidFile(pidFile);
+    }
+    const killProcess =
+      options.killProcess ??
+      ((targetPid) => {
+        if (isOwnedBrokerProcess(targetPid, { endpoint, pidFile }, { requireFiles: false })) {
+          terminateProcessTree(targetPid);
+        }
+      });
     teardownBrokerSession({
       endpoint,
       pidFile,
       logFile,
       sessionDir,
-      pid: child.pid ?? null,
-      killProcess: options.killProcess ?? null
+      pid: stopped ? null : cleanupPid,
+      killProcess
     });
     return null;
   }
 
+  const resolvedPid = child.pid ?? readBrokerPidFile(pidFile);
   const session = {
     endpoint,
     pidFile,
     logFile,
     sessionDir,
-    pid: child.pid ?? null
+    pid: resolvedPid
   };
   saveBrokerSession(cwd, session);
   return session;

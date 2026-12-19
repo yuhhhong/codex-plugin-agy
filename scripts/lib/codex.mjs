@@ -533,6 +533,9 @@ function belongsToTurn(state, message) {
   if (message?.method === "thread/tokenUsage/updated") {
     return true;
   }
+  if (message?.method === "turn/started") {
+    return true;
+  }
   const trackedTurnId = state.threadTurnIds.get(messageThreadId) ?? null;
   const messageTurnId = extractTurnId(message);
   return trackedTurnId === null || messageTurnId === null || messageTurnId === trackedTurnId;
@@ -643,7 +646,11 @@ function applyTurnNotification(state, message) {
     case "turn/started":
       registerThread(state, message.params.threadId);
       state.threadTurnIds.set(message.params.threadId, message.params.turn.id);
-      if ((message.params.threadId ?? null) !== state.threadId) {
+      if ((message.params.threadId ?? null) === state.threadId) {
+        if (message.params.turn?.id) {
+          state.turnId = message.params.turn.id;
+        }
+      } else {
         state.activeSubagentTurns.add(message.params.threadId);
       }
       emitProgress(
@@ -941,24 +948,75 @@ async function requestCodexAuthStatusFromClient(client, cwd) {
   return buildAppServerAuthStatus(accountResponse, configResponse);
 }
 
-export function getCodexAvailability(cwd) {
-  const versionStatus = binaryAvailable("codex", ["--version"], { cwd });
+const CODEX_AVAILABILITY_CACHE = new Map();
+const CODEX_AVAILABILITY_OK_TTL_MS = 5 * 60_000;
+const CODEX_AVAILABILITY_FAIL_TTL_MS = 5_000;
+
+function buildAvailabilityCacheKey(env = process.env) {
+  const pathVal = typeof env?.PATH === "string" ? env.PATH : typeof env?.Path === "string" ? env.Path : "";
+  const pathext = typeof env?.PATHEXT === "string" ? env.PATHEXT : "";
+  const comspec = typeof env?.ComSpec === "string" ? env.ComSpec : typeof env?.COMSPEC === "string" ? env.COMSPEC : "";
+  return `${pathVal}\0${pathext}\0${comspec}`;
+}
+
+export function clearCodexAvailabilityCache() {
+  CODEX_AVAILABILITY_CACHE.clear();
+}
+
+export function getCachedCodexAvailability(env = process.env) {
+  const key = buildAvailabilityCacheKey(env);
+  const entry = CODEX_AVAILABILITY_CACHE.get(key);
+  if (!entry) {
+    return null;
+  }
+  if (entry.expiresAt <= Date.now()) {
+    CODEX_AVAILABILITY_CACHE.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+export function getCodexAvailability(cwd, options = {}) {
+  const env = options.env ?? process.env;
+  const forceRefresh = Boolean(options.forceRefresh);
+  const cacheKey = buildAvailabilityCacheKey(env);
+  if (!forceRefresh) {
+    const cached = getCachedCodexAvailability(env);
+    if (cached) {
+      return cached;
+    }
+  }
+
+  const runOpts = options.env ? { cwd, env } : { cwd };
+  const versionStatus = binaryAvailable("codex", ["--version"], runOpts);
+  let result;
   if (!versionStatus.available) {
-    return versionStatus;
+    result = versionStatus;
+  } else {
+    const appServerStatus = binaryAvailable("codex", ["app-server", "--help"], runOpts);
+    if (!appServerStatus.available) {
+      result = {
+        available: false,
+        detail: `${versionStatus.detail}; advanced runtime unavailable: ${appServerStatus.detail}`
+      };
+    } else {
+      result = {
+        available: true,
+        detail: `${versionStatus.detail}; advanced runtime available`
+      };
+    }
   }
 
-  const appServerStatus = binaryAvailable("codex", ["app-server", "--help"], { cwd });
-  if (!appServerStatus.available) {
-    return {
-      available: false,
-      detail: `${versionStatus.detail}; advanced runtime unavailable: ${appServerStatus.detail}`
-    };
+  const ttlMs = result.available ? CODEX_AVAILABILITY_OK_TTL_MS : CODEX_AVAILABILITY_FAIL_TTL_MS;
+  CODEX_AVAILABILITY_CACHE.delete(cacheKey);
+  CODEX_AVAILABILITY_CACHE.set(cacheKey, { expiresAt: Date.now() + ttlMs, value: result });
+  if (CODEX_AVAILABILITY_CACHE.size > 16) {
+    const oldest = CODEX_AVAILABILITY_CACHE.keys().next().value;
+    if (oldest !== undefined) {
+      CODEX_AVAILABILITY_CACHE.delete(oldest);
+    }
   }
-
-  return {
-    available: true,
-    detail: `${versionStatus.detail}; advanced runtime available`
-  };
+  return result;
 }
 
 export function getSessionRuntimeStatus(env = process.env, cwd = process.cwd()) {
@@ -1065,7 +1123,90 @@ function resolveBrokerPidForEndpoint(cwd, endpoint) {
   return null;
 }
 
-export async function interruptAppServerTurn(cwd, { threadId, turnId, brokerOnly = false, brokerEndpoint = null, brokerPid = null }) {
+const DEFAULT_INTERRUPT_TIMEOUT_MS = 6000;
+
+function extractExpectedActiveTurnId(error) {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  const match = text.match(/expected active turn id\s+\S+\s+but found\s+([^\s),;:"']+)/i);
+  return match?.[1] ? match[1].trim() : null;
+}
+
+function looksLikeNoActiveTurnError(error) {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return /no active turn|turn not found|turn already completed|not currently running/i.test(text);
+}
+
+function withPromiseTimeout(promise, timeoutMs, label) {
+  const limit = Math.max(100, Number(timeoutMs) || DEFAULT_INTERRUPT_TIMEOUT_MS);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(new Error(`Timed out after ${limit}ms waiting for ${label}.`));
+    }, limit);
+    timer.unref?.();
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+async function sendTurnInterruptWithRecovery(client, { threadId, turnId, timeoutMs = DEFAULT_INTERRUPT_TIMEOUT_MS }) {
+  const deadline = Date.now() + Math.max(200, Number(timeoutMs) || DEFAULT_INTERRUPT_TIMEOUT_MS);
+  const remainingMs = () => Math.max(200, deadline - Date.now());
+  try {
+    await withPromiseTimeout(client.request("turn/interrupt", { threadId, turnId }), remainingMs(), "turn/interrupt");
+    return { interrupted: true, turnId, detail: `Interrupted ${turnId} on ${threadId}.` };
+  } catch (error) {
+    if (looksLikeNoActiveTurnError(error)) {
+      return { interrupted: true, turnId, detail: `No active turn remained on ${threadId}.` };
+    }
+    const actualTurnId = extractExpectedActiveTurnId(error);
+    if (actualTurnId && actualTurnId !== turnId) {
+      try {
+        await withPromiseTimeout(
+          client.request("turn/interrupt", { threadId, turnId: actualTurnId }),
+          Math.max(1000, remainingMs()),
+          "turn/interrupt retry"
+        );
+        return {
+          interrupted: true,
+          turnId: actualTurnId,
+          detail: `Interrupted active turn ${actualTurnId} on ${threadId} (replaced stale ${turnId}).`
+        };
+      } catch (retryError) {
+        if (looksLikeNoActiveTurnError(retryError)) {
+          return { interrupted: true, turnId: actualTurnId, detail: `No active turn remained on ${threadId}.` };
+        }
+        throw retryError;
+      }
+    }
+    throw error;
+  }
+}
+
+export async function interruptAppServerTurn(
+  cwd,
+  { threadId, turnId, brokerOnly = false, brokerEndpoint = null, brokerPid = null, timeoutMs = DEFAULT_INTERRUPT_TIMEOUT_MS, connectClient = null }
+) {
   if (!threadId || !turnId) {
     return {
       attempted: false,
@@ -1087,6 +1228,8 @@ export async function interruptAppServerTurn(cwd, { threadId, turnId, brokerOnly
     };
   }
 
+  const connectFn = connectClient ?? CodexAppServerClient.connect;
+  const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_INTERRUPT_TIMEOUT_MS;
   const requestedEndpoint = typeof brokerEndpoint === "string" && brokerEndpoint.trim() ? brokerEndpoint.trim() : null;
   let client = null;
   if (brokerOnly) {
@@ -1102,14 +1245,15 @@ export async function interruptAppServerTurn(cwd, { threadId, turnId, brokerOnly
       };
     }
     try {
-      client = await CodexAppServerClient.connect(cwd, { brokerEndpoint: endpoint });
-      await client.request("turn/interrupt", { threadId, turnId });
+      client = await withPromiseTimeout(connectFn(cwd, { brokerEndpoint: endpoint }), effectiveTimeoutMs, "broker connect");
+      const outcome = await sendTurnInterruptWithRecovery(client, { threadId, turnId, timeoutMs: effectiveTimeoutMs });
       return {
         attempted: true,
-        interrupted: true,
+        interrupted: outcome.interrupted,
         brokerGone: false,
         transport: "broker",
-        detail: `Interrupted ${turnId} on ${threadId}.`
+        turnId: outcome.turnId,
+        detail: outcome.detail
       };
     } catch (error) {
       const connRefused = error?.code === "ENOENT" || error?.code === "ECONNREFUSED";
@@ -1140,14 +1284,19 @@ export async function interruptAppServerTurn(cwd, { threadId, turnId, brokerOnly
   }
 
   try {
-    client = await CodexAppServerClient.connect(cwd, requestedEndpoint ? { brokerEndpoint: requestedEndpoint } : { reuseExistingBroker: true });
-    await client.request("turn/interrupt", { threadId, turnId });
+    client = await withPromiseTimeout(
+      connectFn(cwd, requestedEndpoint ? { brokerEndpoint: requestedEndpoint } : { reuseExistingBroker: true }),
+      effectiveTimeoutMs,
+      "app-server connect"
+    );
+    const outcome = await sendTurnInterruptWithRecovery(client, { threadId, turnId, timeoutMs: effectiveTimeoutMs });
     return {
       attempted: true,
-      interrupted: true,
+      interrupted: outcome.interrupted,
       brokerGone: false,
       transport: client.transport,
-      detail: `Interrupted ${turnId} on ${threadId}.`
+      turnId: outcome.turnId,
+      detail: outcome.detail
     };
   } catch (error) {
     return {

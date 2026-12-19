@@ -2,12 +2,205 @@
 import fs from "node:fs";
 
 import { getSessionRuntimeStatus } from "./codex.mjs";
-import { getConfig, listAllTrackedJobs, listJobs, readJobFile, resolveJobFile } from "./state.mjs";
+import { readFileTailUtf8 } from "./fs.mjs";
+import { invalidateProcessInfoCache, readProcessCommandLine, readProcessInfo, readProcessStartTimeMs } from "./process.mjs";
+import { getConfig, listAllTrackedJobs, listJobs, readJobFile, resolveJobFile, updateState, writeJobFile } from "./state.mjs";
 import { SESSION_ID_ENV } from "./tracked-jobs.mjs";
 import { resolveWorkspaceRoot } from "./workspace.mjs";
 
 export const DEFAULT_MAX_STATUS_JOBS = 8;
 export const DEFAULT_MAX_PROGRESS_LINES = 4;
+export const DEFAULT_UNCERTAIN_LAUNCH_TIMEOUT_MS = 15_000;
+export const DEFAULT_QUEUED_NO_PID_TIMEOUT_MS = 60_000;
+
+export function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeExecutionMode(job) {
+  if (job?.executionMode === "foreground" || job?.executionMode === "background" || job?.executionMode === "stop-gate") {
+    return job.executionMode;
+  }
+  if (job?.kind === "stop-gate") {
+    return "stop-gate";
+  }
+  return "foreground";
+}
+
+export function inspectJobProcessOwnership(pid, job, options = {}) {
+  if (!Number.isInteger(pid) || pid <= 0 || !job || typeof job.id !== "string" || !job.id.trim()) {
+    return "unknown";
+  }
+  const hasCustomReaders = typeof options.readCommandLine === "function" || typeof options.readStartTimeMs === "function";
+  const singleShotInfo = !hasCustomReaders && (options.platform ?? process.platform) === "win32" ? readProcessInfo(pid, options) : null;
+  const cmdline = singleShotInfo ? singleShotInfo.commandLine : readProcessCommandLine(pid, options);
+  if (!cmdline) {
+    return "unknown";
+  }
+  const mode = normalizeExecutionMode(job);
+  let cmdMatches = false;
+  if (mode === "background") {
+    const jobIdPattern = new RegExp(`--job-id(?:=|\\s+["']?)${escapeRegExp(job.id.trim())}(?:["']?(?:\\s|$))`);
+    cmdMatches = cmdline.includes("codex-companion.mjs") && /\b(?:task-worker|review-worker)\b/.test(cmdline) && jobIdPattern.test(cmdline);
+  } else if (mode === "stop-gate") {
+    cmdMatches = cmdline.includes("stop-review-gate-hook.mjs");
+  } else {
+    cmdMatches = cmdline.includes("codex-companion.mjs") && /\b(?:task|review|adversarial-review)\b/.test(cmdline);
+  }
+  if (!cmdMatches) {
+    return "foreign";
+  }
+  const procStartMs = singleShotInfo ? singleShotInfo.startTimeMs : readProcessStartTimeMs(pid, options);
+  if (!Number.isFinite(procStartMs)) {
+    return "unknown";
+  }
+  if (Number.isFinite(job.pidStartedAt)) {
+    return Math.abs(procStartMs - job.pidStartedAt) <= 2000 ? "owned" : "foreign";
+  }
+  const createdMs = Date.parse(job.createdAt ?? "");
+  const startedMs = Date.parse(job.startedAt ?? "");
+  if (!Number.isFinite(createdMs) && !Number.isFinite(startedMs)) {
+    return "unknown";
+  }
+  const minRef = Math.min(Number.isFinite(createdMs) ? createdMs : startedMs, Number.isFinite(startedMs) ? startedMs : createdMs);
+  const maxRef = Math.max(Number.isFinite(createdMs) ? createdMs : startedMs, Number.isFinite(startedMs) ? startedMs : createdMs);
+  if (mode === "background") {
+    return procStartMs >= minRef - 5000 && procStartMs <= maxRef + 60_000 ? "owned" : "foreign";
+  }
+  return procStartMs >= minRef - 30_000 && procStartMs <= maxRef + 5000 ? "owned" : "foreign";
+}
+
+function buildDeadWorkerErrorMessage(job, reason = "dead") {
+  if (typeof job?.errorMessage === "string" && job.errorMessage.trim()) {
+    return job.errorMessage.trim();
+  }
+  if (reason === "launch-timeout") {
+    if (job?.launchUncertainAt) {
+      return "Background worker launch acknowledgement timed out and the worker never started.";
+    }
+    return "Background worker never started (remained queued without a worker PID).";
+  }
+  if (reason === "foreign") {
+    return `Worker process exited unexpectedly before completion (PID ${job.pid} has been reused by another process).`;
+  }
+  if (job?.status === "queued") {
+    return `Background worker exited unexpectedly before starting (PID ${job.pid} is no longer running).`;
+  }
+  return `Worker process exited unexpectedly before completion (PID ${job.pid} is no longer running).`;
+}
+
+function getDeadJobReason(job, isAliveFn, verifyFn, nowMs = Date.now(), options = {}) {
+  if (!job || (job.status !== "queued" && job.status !== "running")) {
+    return null;
+  }
+  if (job.cancelRequestedAt || job.remoteInterruptPending) {
+    return null;
+  }
+  if (!Number.isInteger(job.pid) || job.pid <= 0) {
+    if (job.status !== "queued") {
+      return null;
+    }
+    const uncertainMs = Date.parse(job.launchUncertainAt ?? "");
+    if (Number.isFinite(uncertainMs)) {
+      const uncertainLimit = options.uncertainLaunchTimeoutMs ?? DEFAULT_UNCERTAIN_LAUNCH_TIMEOUT_MS;
+      const launcherDead = Number.isInteger(job.launcherPid) && job.launcherPid > 0 && !isAliveFn(job.launcherPid);
+      const effectiveLimit = launcherDead ? Math.min(uncertainLimit, 3000) : uncertainLimit;
+      if (nowMs - uncertainMs >= effectiveLimit) {
+        return "launch-timeout";
+      }
+      return null;
+    }
+    const refMs = Date.parse(job.updatedAt ?? job.createdAt ?? "");
+    const queuedLimit = options.queuedNoPidTimeoutMs ?? DEFAULT_QUEUED_NO_PID_TIMEOUT_MS;
+    if (Number.isFinite(refMs) && nowMs - refMs >= queuedLimit) {
+      return "launch-timeout";
+    }
+    return null;
+  }
+  if (!isAliveFn(job.pid)) {
+    invalidateProcessInfoCache(job.pid);
+    return "dead";
+  }
+  if (typeof verifyFn === "function" && verifyFn(job.pid, job) === "foreign") {
+    invalidateProcessInfoCache(job.pid);
+    return "foreign";
+  }
+  return null;
+}
+
+export function reconcileDeadJobs(cwd, options = {}) {
+  const workspaceRoot = resolveWorkspaceRoot(cwd);
+  const isAliveFn = options.isAlive ?? isPidAlive;
+  const verifyFn = options.verifyOwnership !== undefined ? options.verifyOwnership : options.isAlive ? null : inspectJobProcessOwnership;
+  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
+  const jobs = listJobs(workspaceRoot);
+  const hasDeadCandidate = jobs.some((job) => getDeadJobReason(job, isAliveFn, verifyFn, nowMs, options) !== null);
+  if (!hasDeadCandidate) {
+    return jobs;
+  }
+
+  const nextState = updateState(workspaceRoot, (state) => {
+    for (let index = 0; index < state.jobs.length; index += 1) {
+      const entry = state.jobs[index];
+      const reason = getDeadJobReason(entry, isAliveFn, verifyFn, nowMs, options);
+      if (!reason) {
+        continue;
+      }
+      const errorMessage = buildDeadWorkerErrorMessage(entry, reason);
+      const completedAt =
+        reason === "launch-timeout"
+          ? entry.completedAt ?? new Date(nowMs).toISOString()
+          : entry.completedAt ?? entry.updatedAt ?? entry.startedAt ?? entry.createdAt ?? new Date(nowMs).toISOString();
+      state.jobs[index] = {
+        ...entry,
+        status: "failed",
+        phase: "failed",
+        pid: null,
+        errorMessage,
+        completedAt,
+        updatedAt: entry.updatedAt ?? completedAt
+      };
+      try {
+        const jobFile = resolveJobFile(workspaceRoot, entry.id);
+        if (fs.existsSync(jobFile)) {
+          const stored = readJobFile(jobFile);
+          if (stored && (stored.status === "queued" || stored.status === "running")) {
+            writeJobFile(workspaceRoot, entry.id, {
+              ...stored,
+              status: "failed",
+              phase: "failed",
+              pid: null,
+              errorMessage,
+              completedAt
+            });
+          }
+        }
+      } catch {
+        // 忽略单个任务详情文件同步失败，确保状态索引仍被纠偏。
+      }
+      try {
+        if (entry.logFile && fs.existsSync(entry.logFile)) {
+          fs.appendFileSync(entry.logFile, `[${new Date().toISOString()}] ${errorMessage}\n`, "utf8");
+        }
+      } catch {
+        // 忽略日志文件追加失败。
+      }
+    }
+  });
+  return nextState.jobs;
+}
 
 export function sortJobsNewestFirst(jobs) {
   return [...jobs].sort((left, right) => String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? "")));
@@ -59,14 +252,19 @@ function isProgressBlockTitle(line) {
   );
 }
 
+const MAX_PROGRESS_TAIL_BYTES = 64 * 1024;
+
 export function readJobProgressPreview(logFile, maxLines = DEFAULT_MAX_PROGRESS_LINES) {
   if (!logFile || !fs.existsSync(logFile)) {
     return [];
   }
 
-  const lines = fs
-    .readFileSync(logFile, "utf8")
-    .split(/\r?\n/)
+  const tail = readFileTailUtf8(logFile, MAX_PROGRESS_TAIL_BYTES);
+  const rawLines = tail.text.split(/\r?\n/);
+  if (tail.truncated && rawLines.length > 1) {
+    rawLines.shift();
+  }
+  const lines = rawLines
     .map((line) => line.trimEnd())
     .filter(Boolean)
     .filter((line) => line.startsWith("["))
@@ -214,7 +412,7 @@ function findJobReference(jobs, reference, predicate = () => true) {
 export function buildStatusSnapshot(cwd, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const config = getConfig(workspaceRoot);
-  const jobs = sortJobsNewestFirst(filterJobsForCurrentSession(listJobs(workspaceRoot), options));
+  const jobs = sortJobsNewestFirst(filterJobsForCurrentSession(reconcileDeadJobs(workspaceRoot, options), options));
   const maxJobs = options.maxJobs ?? DEFAULT_MAX_STATUS_JOBS;
   const maxProgressLines = options.maxProgressLines ?? DEFAULT_MAX_PROGRESS_LINES;
 
@@ -267,7 +465,7 @@ function findJobReferenceInScope(allJobs, reference, options = {}, predicate = (
 
 export function buildSingleJobSnapshot(cwd, reference, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
-  const jobs = sortJobsNewestFirst(listJobs(workspaceRoot));
+  const jobs = sortJobsNewestFirst(reconcileDeadJobs(workspaceRoot, options));
   let selected = findJobReferenceInScope(jobs, reference, options);
   let resolvedWorkspaceRoot = workspaceRoot;
 
@@ -290,7 +488,7 @@ export function buildSingleJobSnapshot(cwd, reference, options = {}) {
 
 export function resolveResultJob(cwd, reference, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
-  const allLocalJobs = sortJobsNewestFirst(listJobs(workspaceRoot));
+  const allLocalJobs = sortJobsNewestFirst(reconcileDeadJobs(workspaceRoot, options));
   const localJobs = reference ? allLocalJobs : filterJobsForCurrentSession(allLocalJobs, options);
   const isFinished = (job) => job.status === "completed" || job.status === "failed" || job.status === "cancelled";
   const isActive = (job) => job.status === "queued" || job.status === "running";
@@ -336,7 +534,7 @@ export function resolveResultJob(cwd, reference, options = {}) {
 
 export function resolveCancelableJob(cwd, reference, options = {}) {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
-  const jobs = sortJobsNewestFirst(listJobs(workspaceRoot));
+  const jobs = sortJobsNewestFirst(reconcileDeadJobs(workspaceRoot, options));
   const isActive = (job) => job.status === "queued" || job.status === "running";
 
   if (reference) {

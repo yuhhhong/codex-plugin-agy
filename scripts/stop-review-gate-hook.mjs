@@ -24,6 +24,7 @@ import { resolveWorkspaceRoot } from "./lib/workspace.mjs";
 const ROOT_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const REVIEW_SCHEMA = path.join(ROOT_DIR, "schemas", "review-output.schema.json");
 const DEFAULT_MAX_BLOCKS = 2;
+const QUEUED_NO_PID_GRACE_MS = 60_000;
 const ALLOW_RESULT = { decision: "allow" };
 
 function resolveMaxBlocks(env = process.env) {
@@ -98,20 +99,20 @@ function collectCandidateDirs(payload, editedPaths = []) {
 
 function hasBlockingActiveJob(workspaceRoot, conversationId, listJobsFn, isProcessAliveFn) {
   const jobs = listJobsFn(workspaceRoot);
+  const nowMs = Date.now();
   return jobs.some((job) => {
     if (job?.status !== "queued" && job?.status !== "running") {
       return false;
     }
-    if (!isProcessAliveFn(job.pid)) {
+    const matchesScope = job.write === true || Boolean(conversationId && job.sessionId === conversationId);
+    if (!matchesScope) {
       return false;
     }
-    if (job.write === true) {
-      return true;
+    if (job.status === "queued" && (!Number.isInteger(job.pid) || job.pid <= 0)) {
+      const refMs = Date.parse(job.updatedAt ?? job.createdAt ?? "");
+      return !Number.isFinite(refMs) || nowMs - refMs <= QUEUED_NO_PID_GRACE_MS;
     }
-    if (conversationId && job.sessionId === conversationId) {
-      return true;
-    }
-    return false;
+    return isProcessAliveFn(job.pid);
   });
 }
 
