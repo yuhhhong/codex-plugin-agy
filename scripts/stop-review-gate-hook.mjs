@@ -8,8 +8,10 @@ import { fileURLToPath } from "node:url";
 
 import { getCodexAvailability, parseStructuredOutput, readOutputSchema, runAppServerTurn } from "./lib/codex.mjs";
 import { collectReviewContext, ensureGitRepository, getWorkingTreeState } from "./lib/git.mjs";
+import { readProcessStartTimeMs } from "./lib/process.mjs";
 import { interpolateTemplate, loadPromptTemplate } from "./lib/prompts.mjs";
-import { getConfig, listJobs } from "./lib/state.mjs";
+import { generateJobId, getConfig, listJobs, readJobFile, resolveEffectivePluginConfig, resolveJobFile, updateState, upsertJob, writeJobFile } from "./lib/state.mjs";
+import { createJobProgressUpdater } from "./lib/tracked-jobs.mjs";
 import {
   computeWorkingTreeFingerprint,
   formatStopGateReason,
@@ -123,6 +125,100 @@ function buildStopGatePrompt(context, lastUserInput) {
   });
 }
 
+function startStopGateJob(entry) {
+  const jobId = generateJobId("gate");
+  const pidStartedAt = readProcessStartTimeMs(process.pid);
+  const runningRecord = {
+    id: jobId,
+    kind: "stop-gate",
+    kindLabel: "stop-gate",
+    jobClass: "review",
+    executionMode: "stop-gate",
+    title: "Codex Stop Review Gate",
+    workspaceRoot: entry.workspaceRoot,
+    ...(entry.conversationId ? { sessionId: entry.conversationId } : {}),
+    status: "running",
+    phase: "starting",
+    pid: process.pid,
+    ...(Number.isFinite(pidStartedAt) ? { pidStartedAt } : {}),
+    summary: "Running Stop Review Gate...",
+    model: entry.model ?? null,
+    reasoningEffort: entry.reasoningEffort ?? null,
+    fingerprint: entry.fingerprint ?? null,
+    createdAt: entry.startedAt,
+    startedAt: entry.startedAt
+  };
+  writeJobFile(entry.workspaceRoot, jobId, runningRecord);
+  upsertJob(entry.workspaceRoot, runningRecord);
+  return { jobId, onProgress: createJobProgressUpdater(entry.workspaceRoot, jobId) };
+}
+
+function recordStopGateJob(entry) {
+  const jobId = entry.jobId || generateJobId("gate");
+  const isFailed = entry.status === "failed";
+  const summary = isFailed
+    ? String(entry.errorMessage || "Stop gate review failed.").trim()
+    : String(entry.review?.summary ?? (entry.blocked ? "Stop gate blocked turn completion." : "Stop gate approved changes.")).trim();
+  const rendered = isFailed
+    ? `Stop Review Gate failed.\n\nError: ${summary}\n`
+    : entry.blocked
+      ? formatStopGateReason(entry.review)
+      : `Stop Review Gate approved working tree changes.\n\nSummary: ${summary}\n`;
+  const jobRecord = {
+    id: jobId,
+    kind: "stop-gate",
+    kindLabel: "stop-gate",
+    jobClass: "review",
+    executionMode: "stop-gate",
+    title: "Codex Stop Review Gate",
+    workspaceRoot: entry.workspaceRoot,
+    ...(entry.conversationId ? { sessionId: entry.conversationId } : {}),
+    status: isFailed ? "failed" : "completed",
+    phase: isFailed ? "failed" : "done",
+    pid: null,
+    summary,
+    ...(isFailed ? { errorMessage: summary } : {}),
+    verdict: isFailed ? null : entry.review?.verdict ?? (entry.blocked ? "needs-attention" : "approve"),
+    blocked: isFailed ? false : Boolean(entry.blocked),
+    findingsCount: isFailed ? null : entry.findingsCount ?? 0,
+    fingerprint: entry.fingerprint ?? null,
+    model: entry.model ?? null,
+    reasoningEffort: entry.reasoningEffort ?? null,
+    tokenUsage: entry.tokenUsage ?? null,
+    durationMs: entry.durationMs ?? 0,
+    threadId: entry.threadId ?? null,
+    turnId: entry.turnId ?? null,
+    createdAt: entry.startedAt,
+    startedAt: entry.startedAt,
+    completedAt: entry.completedAt
+  };
+  const jobFile = resolveJobFile(entry.workspaceRoot, jobId);
+  updateState(entry.workspaceRoot, (state) => {
+    const idx = state.jobs.findIndex((item) => item.id === jobId);
+    const existing = idx === -1 ? null : state.jobs[idx];
+    if (existing && (existing.status === "cancelled" || existing.cancelRequestedAt)) {
+      const cancelAt = existing.completedAt ?? entry.completedAt;
+      state.jobs[idx] = { ...existing, status: "cancelled", phase: "cancelled", pid: null, completedAt: cancelAt, updatedAt: entry.completedAt };
+      if (fs.existsSync(jobFile)) {
+        writeJobFile(entry.workspaceRoot, jobId, { ...readJobFile(jobFile), status: "cancelled", phase: "cancelled", pid: null, completedAt: cancelAt });
+      }
+      return;
+    }
+    if (idx === -1) {
+      state.jobs.unshift({ ...jobRecord, updatedAt: entry.completedAt });
+    } else {
+      state.jobs[idx] = { ...existing, ...jobRecord, updatedAt: entry.completedAt };
+    }
+    writeJobFile(entry.workspaceRoot, jobId, {
+      ...jobRecord,
+      result: isFailed
+        ? { review: "Stop Review Gate", target: { mode: "working-tree", label: "working tree diff" }, error: summary }
+        : { review: "Stop Review Gate", target: { mode: "working-tree", label: "working tree diff" }, blocked: Boolean(entry.blocked), result: entry.review },
+      rendered
+    });
+  });
+}
+
 export async function evaluateStopReviewGateHook(payload, deps = {}) {
   if (!payload || typeof payload !== "object") {
     return ALLOW_RESULT;
@@ -142,6 +238,9 @@ export async function evaluateStopReviewGateHook(payload, deps = {}) {
   const getCodexAvailabilityFn = deps.getCodexAvailability ?? getCodexAvailability;
   const collectReviewContextFn = deps.collectReviewContext ?? collectReviewContext;
   const runReviewTurnFn = deps.runAppServerTurn ?? runAppServerTurn;
+  const resolveEffectiveConfigFn = deps.resolveEffectivePluginConfig ?? (deps.getConfig ? null : resolveEffectivePluginConfig);
+  const startStopGateJobFn = deps.startStopGateJob ?? (deps.getConfig ? null : startStopGateJob);
+  const recordStopGateJobFn = deps.recordStopGateJob ?? (deps.getConfig ? null : recordStopGateJob);
 
   if (payload.terminationReason && payload.terminationReason !== "NO_TOOL_CALL") {
     return ALLOW_RESULT;
@@ -219,6 +318,35 @@ export async function evaluateStopReviewGateHook(payload, deps = {}) {
       continue;
     }
 
+    const effectiveConfig = resolveEffectiveConfigFn ? resolveEffectiveConfigFn(workspaceRoot) : null;
+    const startedAt = new Date().toISOString();
+    const startedMs = Date.now();
+    let activeGate = null;
+    if (startStopGateJobFn) {
+      try {
+        activeGate = startStopGateJobFn({
+          workspaceRoot,
+          conversationId,
+          startedAt,
+          fingerprint,
+          model: effectiveConfig?.model ?? null,
+          reasoningEffort: effectiveConfig?.reasoningEffort ?? null
+        });
+      } catch {
+        // Ignore non-fatal telemetry write errors inside Stop hook.
+      }
+    }
+    const writeGateOutcome = (entry) => {
+      if (!recordStopGateJobFn) {
+        return;
+      }
+      try {
+        recordStopGateJobFn({ ...entry, jobId: activeGate?.jobId ?? null });
+      } catch {
+        // Ignore non-fatal telemetry write errors inside Stop hook.
+      }
+    };
+
     let result;
     try {
       const target = { mode: "working-tree", label: "working tree diff", explicit: true };
@@ -226,11 +354,32 @@ export async function evaluateStopReviewGateHook(payload, deps = {}) {
       const prompt = buildStopGatePrompt(context, payload.lastUserInput);
       result = await runReviewTurnFn(repoRoot, {
         prompt,
+        model: effectiveConfig?.model ?? null,
+        effort: effectiveConfig?.reasoningEffort ?? null,
         sandbox: "read-only",
-        outputSchema: readOutputSchema(REVIEW_SCHEMA)
+        outputSchema: readOutputSchema(REVIEW_SCHEMA),
+        ...(activeGate?.onProgress ? { onProgress: activeGate.onProgress } : {})
       });
     } catch (error) {
-      process.stderr.write(`[codex-stop-gate] ${repoRoot}: ${error instanceof Error ? error.message : String(error)}\n`);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[codex-stop-gate] ${repoRoot}: ${errorMessage}\n`);
+      writeGateOutcome({
+        workspaceRoot,
+        conversationId,
+        status: "failed",
+        errorMessage,
+        startedAt,
+        completedAt: new Date().toISOString(),
+        durationMs: Math.max(0, Date.now() - startedMs),
+        fingerprint,
+        blocked: false,
+        findingsCount: null,
+        model: effectiveConfig?.model ?? null,
+        reasoningEffort: effectiveConfig?.reasoningEffort ?? null,
+        tokenUsage: null,
+        threadId: null,
+        turnId: null
+      });
       continue;
     }
 
@@ -239,16 +388,55 @@ export async function evaluateStopReviewGateHook(payload, deps = {}) {
       failureMessage: result?.error?.message ?? result?.stderr ?? ""
     });
     if ((result?.status ?? 1) !== 0 || !parsed.parsed) {
+      const errorMessage = parsed.parseError || result?.error?.message || result?.stderr || `Codex exited with status ${result?.status ?? 1}.`;
+      writeGateOutcome({
+        workspaceRoot,
+        conversationId,
+        status: "failed",
+        errorMessage,
+        startedAt,
+        completedAt: new Date().toISOString(),
+        durationMs: Math.max(0, Date.now() - startedMs),
+        fingerprint,
+        blocked: false,
+        findingsCount: null,
+        model: result?.model ?? effectiveConfig?.model ?? null,
+        reasoningEffort: result?.effort ?? effectiveConfig?.reasoningEffort ?? null,
+        tokenUsage: result?.tokenUsage ?? null,
+        threadId: result?.threadId ?? null,
+        turnId: result?.turnId ?? null
+      });
       continue;
     }
 
     const review = parsed.parsed;
-    const shouldBlock = review.verdict === "needs-attention" && Array.isArray(review.findings) && review.findings.length > 0;
+    const findings = Array.isArray(review.findings) ? review.findings : [];
+    const shouldBlock = review.verdict === "needs-attention" && findings.length > 0;
+    const completedAt = new Date().toISOString();
+    const durationMs = Math.max(0, Date.now() - startedMs);
 
     saveConversationStateFn(workspaceRoot, conversationKey, {
       lastReviewedFingerprint: fingerprint,
       consecutiveBlocks: shouldBlock ? currentBlocks + 1 : 0,
-      updatedAt: new Date().toISOString()
+      updatedAt: completedAt
+    });
+
+    writeGateOutcome({
+      workspaceRoot,
+      conversationId,
+      status: "completed",
+      startedAt,
+      completedAt,
+      durationMs,
+      fingerprint,
+      blocked: shouldBlock,
+      review,
+      findingsCount: findings.length,
+      model: result?.model ?? effectiveConfig?.model ?? null,
+      reasoningEffort: result?.effort ?? effectiveConfig?.reasoningEffort ?? null,
+      tokenUsage: result?.tokenUsage ?? null,
+      threadId: result?.threadId ?? null,
+      turnId: result?.turnId ?? null
     });
 
     if (shouldBlock) {

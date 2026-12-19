@@ -44,7 +44,8 @@ import path from "node:path";
 
 import { readJsonFile } from "./fs.mjs";
 import { BROKER_BUSY_RPC_CODE, BROKER_ENDPOINT_ENV, CodexAppServerClient } from "./app-server.mjs";
-import { loadBrokerSession } from "./broker-lifecycle.mjs";
+import { parseBrokerEndpoint } from "./broker-endpoint.mjs";
+import { isOwnedBrokerProcess, loadBrokerSession } from "./broker-lifecycle.mjs";
 import { binaryAvailable } from "./process.mjs";
 
 const SERVICE_NAME = "antigravity_codex_plugin";
@@ -61,14 +62,19 @@ function cleanCodexStderr(stderr) {
 }
 
 /** @returns {ThreadStartParams} */
-function buildThreadParams(cwd, options = {}) {
+export function buildThreadParams(cwd, options = {}) {
+  const config = {
+    ...(options.config && typeof options.config === "object" ? options.config : {}),
+    ...(options.effort ? { model_reasoning_effort: options.effort } : {})
+  };
   return {
     cwd,
     model: options.model ?? null,
     approvalPolicy: options.approvalPolicy ?? "never",
     sandbox: options.sandbox ?? "read-only",
     serviceName: SERVICE_NAME,
-    ephemeral: options.ephemeral ?? true
+    ephemeral: options.ephemeral ?? true,
+    ...(Object.keys(config).length > 0 ? { config } : {})
   };
 }
 
@@ -322,7 +328,7 @@ function describeCompletedItem(state, item) {
 }
 
 /** @returns {TurnCaptureState} */
-function createTurnCaptureState(threadId, options = {}) {
+export function createTurnCaptureState(threadId, options = {}) {
   let resolveCompletion;
   let rejectCompletion;
   const completion = new Promise((resolve, reject) => {
@@ -355,8 +361,111 @@ function createTurnCaptureState(threadId, options = {}) {
     messages: [],
     fileChanges: [],
     commandExecutions: [],
+    isResumed: Boolean(options.isResumed),
+    resumedBaselineUsage: options.resumedBaselineUsage ?? null,
+    tokenUsageByThread: new Map(),
+    tokenUsage: null,
     onProgress: options.onProgress ?? null
   };
+}
+
+function zeroUsage() {
+  return { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 0 };
+}
+
+function normalizeUsageBreakdown(source, { allowZero = false } = {}) {
+  if (!source || typeof source !== "object") {
+    return null;
+  }
+  const hasAnyField =
+    source.inputTokens !== undefined ||
+    source.input_tokens !== undefined ||
+    source.cachedInputTokens !== undefined ||
+    source.cached_input_tokens !== undefined ||
+    source.outputTokens !== undefined ||
+    source.output_tokens !== undefined ||
+    source.totalTokens !== undefined ||
+    source.total_tokens !== undefined;
+  if (!hasAnyField) {
+    return null;
+  }
+  const inputTokens = Math.max(0, Number(source.inputTokens ?? source.input_tokens ?? 0) || 0);
+  const cachedInputTokens = Math.max(0, Number(source.cachedInputTokens ?? source.cached_input_tokens ?? 0) || 0);
+  const outputTokens = Math.max(0, Number(source.outputTokens ?? source.output_tokens ?? 0) || 0);
+  const reasoningOutputTokens = Math.max(0, Number(source.reasoningOutputTokens ?? source.reasoning_output_tokens ?? 0) || 0);
+  const totalTokensRaw = Number(source.totalTokens ?? source.total_tokens ?? 0);
+  const totalTokens = Number.isFinite(totalTokensRaw) && totalTokensRaw > 0 ? totalTokensRaw : inputTokens + outputTokens;
+  if (!allowZero && totalTokens <= 0) {
+    return null;
+  }
+  return { inputTokens, cachedInputTokens, outputTokens, reasoningOutputTokens, totalTokens };
+}
+
+function subtractUsage(current, baseline) {
+  return {
+    inputTokens: Math.max(0, current.inputTokens - baseline.inputTokens),
+    cachedInputTokens: Math.max(0, current.cachedInputTokens - baseline.cachedInputTokens),
+    outputTokens: Math.max(0, current.outputTokens - baseline.outputTokens),
+    reasoningOutputTokens: Math.max(0, current.reasoningOutputTokens - baseline.reasoningOutputTokens),
+    totalTokens: Math.max(0, current.totalTokens - baseline.totalTokens)
+  };
+}
+
+function recomputeTurnTokenUsage(state) {
+  const combined = zeroUsage();
+  for (const entry of state.tokenUsageByThread.values()) {
+    const part = entry.delta ?? entry.fallback ?? null;
+    if (!part) {
+      continue;
+    }
+    combined.inputTokens += part.inputTokens;
+    combined.cachedInputTokens += part.cachedInputTokens;
+    combined.outputTokens += part.outputTokens;
+    combined.reasoningOutputTokens += part.reasoningOutputTokens;
+    combined.totalTokens += part.totalTokens;
+  }
+  state.tokenUsage = combined.totalTokens > 0 ? combined : null;
+  return state.tokenUsage;
+}
+
+export function recordTurnTokenUsage(state, raw, threadId = state.threadId) {
+  if (!raw || typeof raw !== "object") {
+    return state.tokenUsage;
+  }
+  const key = threadId || state.threadId || "__default__";
+  let entry = state.tokenUsageByThread.get(key);
+  if (!entry) {
+    entry = { baseline: null, latestTotal: null, delta: null, fallback: null };
+    state.tokenUsageByThread.set(key, entry);
+  }
+  const total = normalizeUsageBreakdown(raw.total, { allowZero: true });
+  const last = normalizeUsageBreakdown(raw.last, { allowZero: true });
+  if (total) {
+    if (!entry.baseline) {
+      const isResumedRoot = Boolean(state.isResumed && key === state.rootThreadId);
+      if (isResumedRoot && state.resumedBaselineUsage) {
+        entry.baseline = state.resumedBaselineUsage;
+      } else if (isResumedRoot && last) {
+        entry.baseline = subtractUsage(total, last);
+      } else if (isResumedRoot) {
+        entry.baseline = total;
+      } else {
+        entry.baseline = zeroUsage();
+      }
+    }
+    if (!entry.latestTotal || total.totalTokens >= entry.latestTotal.totalTokens) {
+      entry.latestTotal = total;
+      entry.delta = subtractUsage(total, entry.baseline);
+      entry.fallback = null;
+    }
+    return recomputeTurnTokenUsage(state);
+  }
+  const flat = normalizeUsageBreakdown(raw.last ?? raw);
+  if (flat && !entry.latestTotal && (!entry.fallback || flat.totalTokens >= entry.fallback.totalTokens)) {
+    entry.fallback = flat;
+    return recomputeTurnTokenUsage(state);
+  }
+  return state.tokenUsage;
 }
 
 function clearCompletionTimer(state) {
@@ -420,6 +529,9 @@ function belongsToTurn(state, message) {
   const messageThreadId = extractThreadId(message);
   if (!messageThreadId || !state.threadIds.has(messageThreadId)) {
     return false;
+  }
+  if (message?.method === "thread/tokenUsage/updated") {
+    return true;
   }
   const trackedTurnId = state.threadTurnIds.get(messageThreadId) ?? null;
   const messageTurnId = extractTurnId(message);
@@ -564,12 +676,16 @@ function applyTurnNotification(state, message) {
       state.error = message.params.error;
       emitProgress(state.onProgress, `Codex error: ${message.params.error.message}`, "failed");
       break;
+    case "thread/tokenUsage/updated":
+      recordTurnTokenUsage(state, message.params?.tokenUsage ?? message.params?.usage ?? message.params, extractThreadId(message) ?? state.threadId);
+      break;
     case "turn/completed":
       if ((message.params.threadId ?? null) !== state.threadId) {
         state.activeSubagentTurns.delete(message.params.threadId);
         scheduleInferredCompletion(state);
         break;
       }
+      recordTurnTokenUsage(state, message.params?.turn?.usage ?? message.params?.tokenUsage, extractThreadId(message) ?? state.threadId);
       emitProgress(
         state.onProgress,
         `Turn ${message.params.turn.status === "completed" ? "completed" : message.params.turn.status}.`,
@@ -613,6 +729,13 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
     state.turnId = response.turn?.id ?? null;
     if (state.turnId) {
       state.threadTurnIds.set(state.threadId, state.turnId);
+      state.onProgress?.({
+        message: "",
+        phase: null,
+        threadId: state.threadId,
+        turnId: state.turnId,
+        stderrMessage: null
+      });
     }
     for (const message of state.bufferedNotifications) {
       if (belongsToTurn(state, message)) {
@@ -812,22 +935,10 @@ function buildAppServerAuthStatus(accountResponse, configResponse) {
   });
 }
 
-async function getCodexAuthStatusFromClient(client, cwd) {
-  try {
-    const accountResponse = await client.request("account/read", { refreshToken: false });
-    const configResponse = await client.request("config/read", {
-      includeLayers: false,
-      cwd
-    });
-
-    return buildAppServerAuthStatus(accountResponse, configResponse);
-  } catch (error) {
-    return buildAuthStatus({
-      loggedIn: false,
-      detail: error instanceof Error ? error.message : String(error),
-      source: "app-server"
-    });
-  }
+async function requestCodexAuthStatusFromClient(client, cwd) {
+  const accountResponse = await client.request("account/read", { refreshToken: false });
+  const configResponse = await client.request("config/read", { includeLayers: false, cwd });
+  return buildAppServerAuthStatus(accountResponse, configResponse);
 }
 
 export function getCodexAvailability(cwd) {
@@ -870,7 +981,7 @@ export function getSessionRuntimeStatus(env = process.env, cwd = process.cwd()) 
 }
 
 export async function getCodexAuthStatus(cwd, options = {}) {
-  const availability = getCodexAvailability(cwd);
+  const availability = options.codexAvailability ?? getCodexAvailability(cwd);
   if (!availability.available) {
     return {
       available: false,
@@ -884,13 +995,28 @@ export async function getCodexAuthStatus(cwd, options = {}) {
     };
   }
 
+  const env = options.env ?? process.env;
+  const connectClient = options.connectClient ?? CodexAppServerClient.connect;
   let client = null;
   try {
-    client = await CodexAppServerClient.connect(cwd, {
-      env: options.env,
-      reuseExistingBroker: true
-    });
-    return await getCodexAuthStatusFromClient(client, cwd);
+    try {
+      client = await connectClient(cwd, { env: options.env, reuseExistingBroker: true });
+      return await requestCodexAuthStatusFromClient(client, cwd);
+    } catch (error) {
+      const brokerRequested = client?.transport === "broker" || Boolean(env?.[BROKER_ENDPOINT_ENV]);
+      const shouldRetryDirect =
+        (client?.transport === "broker" && error?.rpcCode === BROKER_BUSY_RPC_CODE) ||
+        (brokerRequested && (error?.code === "ENOENT" || error?.code === "ECONNREFUSED"));
+      if (client) {
+        await client.close().catch(() => {});
+        client = null;
+      }
+      if (!shouldRetryDirect) {
+        throw error;
+      }
+      client = await connectClient(cwd, { env: options.env, disableBroker: true });
+      return await requestCodexAuthStatusFromClient(client, cwd);
+    }
   } catch (error) {
     return buildAuthStatus({
       loggedIn: false,
@@ -904,11 +1030,47 @@ export async function getCodexAuthStatus(cwd, options = {}) {
   }
 }
 
-export async function interruptAppServerTurn(cwd, { threadId, turnId }) {
+function isBrokerProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+function isUnixSocketMissing(endpoint) {
+  if (typeof endpoint !== "string" || !endpoint.trim()) {
+    return false;
+  }
+  try {
+    const target = parseBrokerEndpoint(endpoint.trim());
+    return target.kind === "unix" && !fs.existsSync(target.path);
+  } catch {
+    return false;
+  }
+}
+
+function resolveBrokerPidForEndpoint(cwd, endpoint) {
+  if (!endpoint) {
+    return null;
+  }
+  const session = loadBrokerSession(cwd);
+  if (session && session.endpoint === endpoint && Number.isInteger(session.pid) && session.pid > 0) {
+    return session.pid;
+  }
+  return null;
+}
+
+export async function interruptAppServerTurn(cwd, { threadId, turnId, brokerOnly = false, brokerEndpoint = null, brokerPid = null }) {
   if (!threadId || !turnId) {
     return {
       attempted: false,
       interrupted: false,
+      brokerGone: false,
       transport: null,
       detail: "missing threadId or turnId"
     };
@@ -919,18 +1081,71 @@ export async function interruptAppServerTurn(cwd, { threadId, turnId }) {
     return {
       attempted: false,
       interrupted: false,
+      brokerGone: false,
       transport: null,
       detail: availability.detail
     };
   }
 
+  const requestedEndpoint = typeof brokerEndpoint === "string" && brokerEndpoint.trim() ? brokerEndpoint.trim() : null;
   let client = null;
+  if (brokerOnly) {
+    const session = loadBrokerSession(cwd);
+    const endpoint = requestedEndpoint ?? process.env[BROKER_ENDPOINT_ENV] ?? session?.endpoint ?? null;
+    if (!endpoint) {
+      return {
+        attempted: false,
+        interrupted: false,
+        brokerGone: false,
+        transport: "broker",
+        detail: "Shared broker endpoint is unavailable; cannot confirm remote turn interruption."
+      };
+    }
+    try {
+      client = await CodexAppServerClient.connect(cwd, { brokerEndpoint: endpoint });
+      await client.request("turn/interrupt", { threadId, turnId });
+      return {
+        attempted: true,
+        interrupted: true,
+        brokerGone: false,
+        transport: "broker",
+        detail: `Interrupted ${turnId} on ${threadId}.`
+      };
+    } catch (error) {
+      const connRefused = error?.code === "ENOENT" || error?.code === "ECONNREFUSED";
+      const matchingSession = session && session.endpoint === endpoint ? session : null;
+      const sessionPidGone = Boolean(
+        matchingSession &&
+          Number.isInteger(matchingSession.pid) &&
+          matchingSession.pid > 0 &&
+          (!isBrokerProcessAlive(matchingSession.pid) || !isOwnedBrokerProcess(matchingSession.pid, matchingSession, { requireFiles: false }))
+      );
+      const recordedPid = Number.isInteger(brokerPid) && brokerPid > 0 ? brokerPid : null;
+      const recordedPidGone = Boolean(
+        !matchingSession &&
+          recordedPid &&
+          isUnixSocketMissing(endpoint) &&
+          (!isBrokerProcessAlive(recordedPid) || !isOwnedBrokerProcess(recordedPid, { endpoint }, { requireFiles: false }))
+      );
+      return {
+        attempted: true,
+        interrupted: false,
+        brokerGone: Boolean(connRefused && (sessionPidGone || recordedPidGone)),
+        transport: "broker",
+        detail: error instanceof Error ? error.message : String(error)
+      };
+    } finally {
+      await client?.close().catch(() => {});
+    }
+  }
+
   try {
-    client = await CodexAppServerClient.connect(cwd, { reuseExistingBroker: true });
+    client = await CodexAppServerClient.connect(cwd, requestedEndpoint ? { brokerEndpoint: requestedEndpoint } : { reuseExistingBroker: true });
     await client.request("turn/interrupt", { threadId, turnId });
     return {
       attempted: true,
       interrupted: true,
+      brokerGone: false,
       transport: client.transport,
       detail: `Interrupted ${turnId} on ${threadId}.`
     };
@@ -938,6 +1153,7 @@ export async function interruptAppServerTurn(cwd, { threadId, turnId }) {
     return {
       attempted: true,
       interrupted: false,
+      brokerGone: false,
       transport: client?.transport ?? null,
       detail: error instanceof Error ? error.message : String(error)
     };
@@ -956,13 +1172,19 @@ export async function runAppServerReview(cwd, options = {}) {
     emitProgress(options.onProgress, "Starting Codex review thread.", "starting");
     const thread = await startThread(client, cwd, {
       model: options.model,
+      effort: options.effort ?? null,
       sandbox: "read-only",
       ephemeral: true,
       threadName: options.threadName
     });
     const sourceThreadId = thread.thread.id;
+    const reviewTransport = client.transport === "broker" || client.transport === "direct" ? client.transport : null;
+    const reviewEndpoint = reviewTransport === "broker" && typeof client.endpoint === "string" ? client.endpoint : null;
     emitProgress(options.onProgress, `Thread ready (${sourceThreadId}).`, "starting", {
-      threadId: sourceThreadId
+      threadId: sourceThreadId,
+      transport: reviewTransport,
+      brokerEndpoint: reviewEndpoint,
+      brokerPid: resolveBrokerPidForEndpoint(cwd, reviewEndpoint)
     });
     const delivery = options.delivery ?? "inline";
 
@@ -988,11 +1210,16 @@ export async function runAppServerReview(cwd, options = {}) {
       }
     );
 
+    const effectiveEffort = options.effort ?? thread?.reasoningEffort ?? thread?.thread?.reasoningEffort ?? null;
+
     return {
       status: buildResultStatus(turnState),
       threadId: turnState.threadId,
       sourceThreadId,
       turnId: turnState.turnId,
+      model: thread?.model ?? options.model ?? null,
+      effort: effectiveEffort,
+      tokenUsage: turnState.tokenUsage,
       reviewText: turnState.reviewText,
       reasoningSummary: turnState.reasoningSummary,
       turn: turnState.finalTurn,
@@ -1010,15 +1237,34 @@ export async function runAppServerTurn(cwd, options = {}) {
 
   return withAppServer(cwd, async (client) => {
     let threadId;
+    let threadResponse = null;
+    let resumedBaselineUsage = null;
 
     if (options.resumeThreadId) {
       emitProgress(options.onProgress, `Resuming thread ${options.resumeThreadId}.`, "starting");
-      const response = await resumeThread(client, options.resumeThreadId, cwd, {
-        model: options.model,
-        sandbox: options.sandbox,
-        ephemeral: false
+      const previousHandler = client.notificationHandler;
+      client.setNotificationHandler((message) => {
+        if (message.method === "thread/tokenUsage/updated" && extractThreadId(message) === options.resumeThreadId) {
+          const total = normalizeUsageBreakdown(message.params?.tokenUsage?.total ?? message.params?.usage?.total, { allowZero: true });
+          if (total) {
+            resumedBaselineUsage = total;
+          }
+        }
+        if (previousHandler) {
+          previousHandler(message);
+        }
       });
-      threadId = response.thread.id;
+      try {
+        const response = await resumeThread(client, options.resumeThreadId, cwd, {
+          model: options.model,
+          sandbox: options.sandbox,
+          ephemeral: false
+        });
+        threadResponse = response;
+        threadId = response.thread.id;
+      } finally {
+        client.setNotificationHandler(previousHandler ?? null);
+      }
     } else {
       emitProgress(options.onProgress, "Starting Codex task thread.", "starting");
       const response = await startThread(client, cwd, {
@@ -1027,11 +1273,17 @@ export async function runAppServerTurn(cwd, options = {}) {
         ephemeral: options.persistThread ? false : true,
         threadName: options.persistThread ? options.threadName : options.threadName ?? null
       });
+      threadResponse = response;
       threadId = response.thread.id;
     }
 
+    const turnTransport = client.transport === "broker" || client.transport === "direct" ? client.transport : null;
+    const turnEndpoint = turnTransport === "broker" && typeof client.endpoint === "string" ? client.endpoint : null;
     emitProgress(options.onProgress, `Thread ready (${threadId}).`, "starting", {
-      threadId
+      threadId,
+      transport: turnTransport,
+      brokerEndpoint: turnEndpoint,
+      brokerPid: resolveBrokerPidForEndpoint(cwd, turnEndpoint)
     });
 
     const prompt = options.prompt?.trim() || options.defaultPrompt || "";
@@ -1053,7 +1305,11 @@ export async function runAppServerTurn(cwd, options = {}) {
       client,
       threadId,
       () => client.request("turn/start", turnParams),
-      { onProgress: options.onProgress }
+      {
+        onProgress: options.onProgress,
+        isResumed: Boolean(options.resumeThreadId),
+        resumedBaselineUsage
+      }
     );
 
     const status = buildResultStatus(turnState);
@@ -1062,10 +1318,16 @@ export async function runAppServerTurn(cwd, options = {}) {
         ? turnState.finalAnswerMessage || turnState.lastAgentMessage
         : turnState.finalAnswerMessage || "";
 
+    const resolvedModel = options.model ?? threadResponse?.model ?? threadResponse?.thread?.model ?? null;
+    const resolvedEffort = options.effort ?? threadResponse?.reasoningEffort ?? threadResponse?.thread?.reasoningEffort ?? null;
+
     return {
       status,
       threadId,
       turnId: turnState.turnId,
+      model: resolvedModel,
+      effort: resolvedEffort,
+      tokenUsage: turnState.tokenUsage,
       finalMessage,
       reasoningSummary: turnState.reasoningSummary,
       turn: turnState.finalTurn,

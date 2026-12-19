@@ -6,6 +6,7 @@ import process from "node:process";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "./broker-endpoint.mjs";
+import { readProcessCommandLine } from "./process.mjs";
 import { resolveStateDir } from "./state.mjs";
 
 export const PID_FILE_ENV = "CODEX_COMPANION_APP_SERVER_PID_FILE";
@@ -40,20 +41,83 @@ export async function waitForBrokerEndpoint(endpoint, timeoutMs = 2000) {
   return false;
 }
 
-export async function sendBrokerShutdown(endpoint) {
-  await new Promise((resolve) => {
-    const socket = connectToEndpoint(endpoint);
+export async function sendBrokerShutdown(endpoint, timeoutMs = 1000) {
+  return new Promise((resolve) => {
+    let socket;
+    try {
+      socket = connectToEndpoint(endpoint);
+    } catch {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    let acknowledged = false;
+    const finish = (value) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      socket.destroy();
+      finish(false);
+    }, Math.max(50, timeoutMs));
+    timer.unref?.();
     socket.setEncoding("utf8");
     socket.on("connect", () => {
       socket.write(`${JSON.stringify({ id: 1, method: "broker/shutdown", params: {} })}\n`);
     });
     socket.on("data", () => {
+      acknowledged = true;
       socket.end();
-      resolve();
+      finish(true);
     });
-    socket.on("error", resolve);
-    socket.on("close", resolve);
+    socket.on("error", () => finish(acknowledged));
+    socket.on("close", () => finish(acknowledged));
   });
+}
+
+export function isOwnedBrokerProcess(pid, session, options = {}) {
+  if (!Number.isInteger(pid) || pid <= 0 || !session || typeof session !== "object") {
+    return false;
+  }
+  const requireFiles = options.requireFiles !== false;
+  if (session.pidFile) {
+    if (!fs.existsSync(session.pidFile)) {
+      if (requireFiles) {
+        return false;
+      }
+    } else {
+      try {
+        const recordedPid = fs.readFileSync(session.pidFile, "utf8").trim();
+        if (recordedPid !== String(pid)) {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+    }
+  }
+  if (requireFiles && session.endpoint) {
+    try {
+      const target = parseBrokerEndpoint(session.endpoint);
+      if (target.kind === "unix" && !fs.existsSync(target.path)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  const cmdline = readProcessCommandLine(pid, options);
+  if (!cmdline || !cmdline.includes("app-server-broker.mjs") || !/\bserve\b/.test(cmdline)) {
+    return false;
+  }
+  if (typeof session.endpoint === "string" && session.endpoint.trim()) {
+    return cmdline.includes(session.endpoint.trim());
+  }
+  return false;
 }
 
 export function spawnBrokerProcess({ scriptPath, cwd, endpoint, pidFile, logFile, env = process.env }) {
@@ -92,11 +156,21 @@ export function saveBrokerSession(cwd, session) {
   fs.writeFileSync(resolveBrokerStateFile(cwd), `${JSON.stringify(session, null, 2)}\n`, "utf8");
 }
 
-export function clearBrokerSession(cwd) {
-  const stateFile = resolveBrokerStateFile(cwd);
-  if (fs.existsSync(stateFile)) {
-    fs.unlinkSync(stateFile);
+function safeUnlink(filePath) {
+  if (!filePath) {
+    return;
   }
+  try {
+    fs.unlinkSync(filePath);
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      throw error;
+    }
+  }
+}
+
+export function clearBrokerSession(cwd) {
+  safeUnlink(resolveBrokerStateFile(cwd));
 }
 
 async function isBrokerEndpointReady(endpoint) {
@@ -179,19 +253,14 @@ export function teardownBrokerSession({ endpoint = null, pidFile, logFile, sessi
     }
   }
 
-  if (pidFile && fs.existsSync(pidFile)) {
-    fs.unlinkSync(pidFile);
-  }
-
-  if (logFile && fs.existsSync(logFile)) {
-    fs.unlinkSync(logFile);
-  }
+  safeUnlink(pidFile);
+  safeUnlink(logFile);
 
   if (endpoint) {
     try {
       const target = parseBrokerEndpoint(endpoint);
-      if (target.kind === "unix" && fs.existsSync(target.path)) {
-        fs.unlinkSync(target.path);
+      if (target.kind === "unix") {
+        safeUnlink(target.path);
       }
     } catch {
       // Ignore malformed or already-removed broker endpoints during teardown.

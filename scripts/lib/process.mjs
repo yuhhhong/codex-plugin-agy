@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import process from "node:process";
 
 export function runCommand(command, args = [], options = {}) {
@@ -56,7 +57,7 @@ function looksLikeMissingProcessMessage(text) {
 }
 
 export function terminateProcessTree(pid, options = {}) {
-  if (!Number.isFinite(pid)) {
+  if (!Number.isInteger(pid) || pid <= 0) {
     return { attempted: false, delivered: false, method: null };
   }
 
@@ -101,21 +102,86 @@ export function terminateProcessTree(pid, options = {}) {
   try {
     killImpl(-pid, "SIGTERM");
     return { attempted: true, delivered: true, method: "process-group" };
-  } catch (error) {
-    if (error?.code !== "ESRCH") {
-      try {
-        killImpl(pid, "SIGTERM");
-        return { attempted: true, delivered: true, method: "process" };
-      } catch (innerError) {
-        if (innerError?.code === "ESRCH") {
-          return { attempted: true, delivered: false, method: "process" };
-        }
-        throw innerError;
+  } catch {
+    try {
+      killImpl(pid, "SIGTERM");
+      return { attempted: true, delivered: true, method: "process" };
+    } catch (innerError) {
+      if (innerError?.code === "ESRCH") {
+        return { attempted: true, delivered: false, method: "process" };
       }
+      throw innerError;
     }
-
-    return { attempted: true, delivered: false, method: "process-group" };
   }
+}
+
+export function readProcessCommandLine(pid, options = {}) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return null;
+  }
+  if (typeof options.readCommandLine === "function") {
+    return options.readCommandLine(pid);
+  }
+  const platform = options.platform ?? process.platform;
+  const runCommandImpl = options.runCommandImpl ?? runCommand;
+  if (platform === "linux") {
+    try {
+      const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const text = raw.replace(/\0+/g, " ").trim();
+      if (text) {
+        return text;
+      }
+    } catch {
+      return null;
+    }
+  }
+  if (platform !== "win32") {
+    const res = runCommandImpl("ps", ["-p", String(pid), "-o", "command="]);
+    if (res.error || res.status !== 0) {
+      return null;
+    }
+    return res.stdout.trim() || null;
+  }
+  const res = runCommandImpl("powershell", [
+    "-NoProfile",
+    "-Command",
+    `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`
+  ], { shell: false });
+  if (res.error || res.status !== 0) {
+    return null;
+  }
+  return res.stdout.trim() || null;
+}
+
+export function readProcessStartTimeMs(pid, options = {}) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return null;
+  }
+  if (typeof options.readStartTimeMs === "function") {
+    return options.readStartTimeMs(pid);
+  }
+  const platform = options.platform ?? process.platform;
+  const runCommandImpl = options.runCommandImpl ?? runCommand;
+  if (platform !== "win32") {
+    const res = runCommandImpl("ps", ["-p", String(pid), "-o", "lstart="], {
+      env: { ...process.env, LC_ALL: "C", LANG: "C" }
+    });
+    if (res.error || res.status !== 0) {
+      return null;
+    }
+    const parsed = Date.parse(res.stdout.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const res = runCommandImpl("powershell", [
+    "-NoProfile",
+    "-Command",
+    `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CreationDate.ToUniversalTime().ToString("o")`
+  ], { shell: false });
+  if (res.error || res.status !== 0) {
+    return null;
+  }
+  const parsed = Date.parse(res.stdout.trim());
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export function formatCommandFailure(result) {

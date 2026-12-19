@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "./lib/args.mjs";
 import {
   clearBrokerSession,
+  isOwnedBrokerProcess,
   loadBrokerSession,
   sendBrokerShutdown,
   teardownBrokerSession
@@ -29,12 +30,13 @@ import {
 } from "./lib/codex.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "./lib/git.mjs";
-import { binaryAvailable, terminateProcessTree } from "./lib/process.mjs";
+import { binaryAvailable, readProcessStartTimeMs, terminateProcessTree } from "./lib/process.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./lib/prompts.mjs";
 import {
   generateJobId,
   getConfig,
   listJobs,
+  resolveEffectivePluginConfig,
   setConfig,
   updateState,
   upsertJob,
@@ -74,7 +76,7 @@ const ROOT_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const REVIEW_SCHEMA = path.join(ROOT_DIR, "schemas", "review-output.schema.json");
 const DEFAULT_STATUS_WAIT_TIMEOUT_MS = 240000;
 const DEFAULT_STATUS_POLL_INTERVAL_MS = 2000;
-const VALID_REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh"]);
+const VALID_REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 const MODEL_ALIASES = new Map([["spark", "gpt-5.3-codex-spark"]]);
 const STOP_REVIEW_TASK_MARKER = "Run a stop-gate review of the previous Antigravity turn.";
 
@@ -83,9 +85,9 @@ function printUsage() {
     [
       "Usage:",
       "  node scripts/codex-companion.mjs setup [--cwd <dir>] [--enable-review-gate|--disable-review-gate] [--json]",
-      "  node scripts/codex-companion.mjs review [--cwd <dir>] [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>]",
-      "  node scripts/codex-companion.mjs adversarial-review [--cwd <dir>] [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>] [focus text]",
-      "  node scripts/codex-companion.mjs task [--cwd <dir>] [--background] [--write] [--add-dir <dir>]... [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <none|minimal|low|medium|high|xhigh>] [prompt]",
+      "  node scripts/codex-companion.mjs review [--cwd <dir>] [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>] [--effort <none|minimal|low|medium|high|xhigh|max|ultra>]",
+      "  node scripts/codex-companion.mjs adversarial-review [--cwd <dir>] [--wait|--background] [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>] [--effort <none|minimal|low|medium|high|xhigh|max|ultra>] [focus text]",
+      "  node scripts/codex-companion.mjs task [--cwd <dir>] [--background] [--write] [--add-dir <dir>]... [--resume-last|--resume|--fresh] [--model <model|spark>] [--effort <none|minimal|low|medium|high|xhigh|max|ultra>] [prompt]",
       "  node scripts/codex-companion.mjs status [job-id] [--cwd <dir>] [--wait] [--timeout-ms <ms>] [--all] [--json]",
       "  node scripts/codex-companion.mjs result [job-id] [--cwd <dir>] [--json]",
       "  node scripts/codex-companion.mjs cancel [job-id] [--cwd <dir>] [--json]",
@@ -127,7 +129,7 @@ function normalizeReasoningEffort(effort) {
   }
   if (!VALID_REASONING_EFFORTS.has(normalized)) {
     throw new Error(
-      `Unsupported reasoning effort "${effort}". Use one of: none, minimal, low, medium, high, xhigh.`
+      `Unsupported reasoning effort "${effort}". Use one of: none, minimal, low, medium, high, xhigh, max, ultra.`
     );
   }
   return normalized;
@@ -368,6 +370,67 @@ async function resolveLatestTrackedTaskThread(cwd, options = {}) {
   return findLatestTaskThread(workspaceRoot);
 }
 
+const NATIVE_PRIORITY_TO_SEVERITY = { "0": "critical", "1": "high", "2": "medium", "3": "low" };
+
+export function parseNativeReviewFindings(reviewText) {
+  const lines = String(reviewText ?? "").split(/\r?\n/);
+  const findings = [];
+  let current = null;
+
+  for (const rawLine of lines) {
+    const headerMatch = rawLine.match(/^\s*-\s*\[P([0-3])\]\s+(.+?)\s*$/);
+    if (headerMatch) {
+      if (current) {
+        current.body = current.bodyLines.join("\n").trim();
+        delete current.bodyLines;
+        findings.push(current);
+      }
+      const severity = NATIVE_PRIORITY_TO_SEVERITY[headerMatch[1]] ?? "medium";
+      const rest = headerMatch[2].trim();
+      let title = rest;
+      let file = "";
+      let lineStart = null;
+      let lineEnd = null;
+      const locMatch = rest.match(/^(.+)\s+(?:—|--)\s+`?([^`]+?)`?$/);
+      if (locMatch) {
+        title = locMatch[1].trim();
+        const rawLoc = locMatch[2].trim();
+        const lineMatch = rawLoc.match(/^(.+?):(\d+)(?:-(\d+))?$/);
+        if (lineMatch) {
+          file = lineMatch[1].trim();
+          lineStart = Number(lineMatch[2]);
+          lineEnd = lineMatch[3] ? Number(lineMatch[3]) : lineStart;
+        } else {
+          file = rawLoc;
+        }
+      }
+      current = { severity, title, file, line_start: lineStart, line_end: lineEnd, body: "", bodyLines: [] };
+      continue;
+    }
+    if (current) {
+      if (/^\s+\S/.test(rawLine)) {
+        current.bodyLines.push(rawLine.trim());
+      } else if (!rawLine.trim()) {
+        if (current.bodyLines.length > 0) {
+          current.bodyLines.push("");
+        }
+      } else {
+        current.body = current.bodyLines.join("\n").trim();
+        delete current.bodyLines;
+        findings.push(current);
+        current = null;
+      }
+    }
+  }
+
+  if (current) {
+    current.body = current.bodyLines.join("\n").trim();
+    delete current.bodyLines;
+    findings.push(current);
+  }
+  return findings;
+}
+
 async function executeReviewRun(request) {
   ensureCodexAvailable(request.cwd);
   ensureGitRepository(request.cwd);
@@ -383,8 +446,13 @@ async function executeReviewRun(request) {
     const result = await runAppServerReview(request.cwd, {
       target: reviewTarget,
       model: request.model,
+      effort: request.effort ?? null,
       onProgress: request.onProgress
     });
+    const nativeFindings = parseNativeReviewFindings(result.reviewText);
+    const nativeVerdict =
+      result.status !== 0 ? null : nativeFindings.length > 0 ? "needs-attention" : result.reviewText?.trim() ? "approve" : null;
+    const summaryText = firstMeaningfulLine(result.reviewText, `${reviewName} completed.`);
     const payload = {
       review: reviewName,
       target,
@@ -395,6 +463,11 @@ async function executeReviewRun(request) {
         stderr: result.stderr,
         stdout: result.reviewText,
         reasoning: result.reasoningSummary
+      },
+      result: {
+        verdict: nativeVerdict,
+        summary: summaryText,
+        findings: nativeFindings
       }
     };
     const rendered = renderNativeReviewResult(
@@ -410,9 +483,14 @@ async function executeReviewRun(request) {
       exitStatus: result.status,
       threadId: result.threadId,
       turnId: result.turnId,
+      model: result.model ?? request.model ?? null,
+      reasoningEffort: result.effort ?? request.effort ?? null,
+      tokenUsage: result.tokenUsage ?? null,
+      verdict: nativeVerdict,
+      findingsCount: nativeFindings.length,
       payload,
       rendered,
-      summary: firstMeaningfulLine(result.reviewText, `${reviewName} completed.`),
+      summary: summaryText,
       jobTitle: `Codex ${reviewName}`,
       jobClass: "review",
       targetLabel: target.label
@@ -424,6 +502,7 @@ async function executeReviewRun(request) {
   const result = await runAppServerTurn(context.repoRoot, {
     prompt,
     model: request.model,
+    effort: request.effort ?? null,
     sandbox: "read-only",
     outputSchema: readOutputSchema(REVIEW_SCHEMA),
     onProgress: request.onProgress
@@ -453,10 +532,16 @@ async function executeReviewRun(request) {
     reasoningSummary: result.reasoningSummary
   };
 
+  const findings = Array.isArray(parsed.parsed?.findings) ? parsed.parsed.findings : [];
   return {
     exitStatus: result.status,
     threadId: result.threadId,
     turnId: result.turnId,
+    model: result.model ?? request.model ?? null,
+    reasoningEffort: result.effort ?? request.effort ?? null,
+    tokenUsage: result.tokenUsage ?? null,
+    verdict: parsed.parsed?.verdict ?? null,
+    findingsCount: findings.length,
     payload,
     rendered: renderReviewResult(parsed, {
       reviewLabel: reviewName,
@@ -536,6 +621,9 @@ async function executeTaskRun(request) {
     exitStatus: result.status,
     threadId: result.threadId,
     turnId: result.turnId,
+    model: result.model ?? request.model ?? null,
+    reasoningEffort: result.effort ?? request.effort ?? null,
+    tokenUsage: result.tokenUsage ?? null,
     payload,
     rendered,
     summary:
@@ -585,7 +673,7 @@ function getJobKindLabel(kind, jobClass) {
   return jobClass === "review" ? "review" : "rescue";
 }
 
-function createCompanionJob({ prefix, kind, title, workspaceRoot, jobClass, summary, write = false }) {
+export function createCompanionJob({ prefix, kind, title, workspaceRoot, jobClass, executionMode, model, reasoningEffort, summary, write = false }) {
   return createJobRecord({
     id: generateJobId(prefix),
     kind,
@@ -593,6 +681,9 @@ function createCompanionJob({ prefix, kind, title, workspaceRoot, jobClass, summ
     title,
     workspaceRoot,
     jobClass,
+    ...(executionMode ? { executionMode } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     summary,
     write
   });
@@ -610,7 +701,7 @@ function createTrackedProgress(job, options = {}) {
   };
 }
 
-function buildTaskJob(workspaceRoot, taskMetadata, write) {
+export function buildTaskJob(workspaceRoot, taskMetadata, write, extra = {}) {
   return createCompanionJob({
     prefix: "task",
     kind: "task",
@@ -618,7 +709,8 @@ function buildTaskJob(workspaceRoot, taskMetadata, write) {
     workspaceRoot,
     jobClass: "task",
     summary: taskMetadata.summary,
-    write
+    write,
+    ...extra
   });
 }
 
@@ -655,7 +747,10 @@ async function runForegroundCommand(job, runner, options = {}) {
     logFile: options.logFile,
     stderr: !options.json
   });
-  const execution = await runTrackedJob(job, () => runner(progress), { logFile });
+  const execution = await runTrackedJob(job, () => runner(progress), { logFile, prompt: options.prompt ?? null });
+  if (!execution) {
+    return null;
+  }
   outputResult(options.json ? execution.payload : execution.rendered, options.json);
   if (execution.exitStatus !== 0) {
     process.exitCode = execution.exitStatus;
@@ -680,16 +775,27 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
   const { logFile } = createTrackedProgress(job);
   appendLogLine(logFile, "Queued for background execution.");
 
+  const promptText =
+    typeof request?.prompt === "string" && request.prompt.trim()
+      ? request.prompt
+      : typeof request?.focusText === "string" && request.focusText.trim()
+        ? request.focusText
+        : request?.resumeLast
+          ? DEFAULT_CONTINUE_PROMPT
+          : null;
   const queuedRecord = {
     ...job,
+    executionMode: "background",
+    ...(promptText ? { prompt: promptText } : {}),
     status: "queued",
     phase: "queued",
     pid: null,
     logFile,
     request
   };
+  const { prompt: _prompt, request: _request, ...indexedQueuedRecord } = queuedRecord;
   writeJobFile(job.workspaceRoot, job.id, queuedRecord);
-  upsertJob(job.workspaceRoot, queuedRecord);
+  upsertJob(job.workspaceRoot, indexedQueuedRecord);
 
   let child;
   try {
@@ -718,12 +824,28 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
   }
 
   if (child?.pid) {
+    const pidStartedAt = readProcessStartTimeMs(child.pid);
+    let cancelAlreadyRequested = false;
     updateState(job.workspaceRoot, (state) => {
       const target = state.jobs.find((entry) => entry.id === job.id);
+      if (target && (target.status === "cancelled" || target.cancelRequestedAt)) {
+        cancelAlreadyRequested = true;
+        return;
+      }
       if (target && target.status === "queued" && !target.pid) {
         target.pid = child.pid;
+        if (Number.isFinite(pidStartedAt)) {
+          target.pidStartedAt = pidStartedAt;
+        }
       }
     });
+    if (cancelAlreadyRequested) {
+      try {
+        terminateProcessTree(child.pid);
+      } catch {
+        // Ignore termination failure if the cancelled worker already exited.
+      }
+    }
   }
 
   return {
@@ -741,7 +863,7 @@ function enqueueBackgroundJob(workerSubcommand, cwd, job, request) {
 
 async function handleReviewCommand(argv, config) {
   const { options, positionals } = parseCommandInput(argv, {
-    valueOptions: ["base", "scope", "model", "cwd"],
+    valueOptions: ["base", "scope", "model", "effort", "cwd"],
     booleanOptions: ["json", "background", "wait"],
     aliasMap: {
       m: "model"
@@ -754,7 +876,12 @@ async function handleReviewCommand(argv, config) {
 
   const cwd = resolveCommandCwd(options);
   const workspaceRoot = resolveCommandWorkspace(options);
-  const model = normalizeRequestedModel(options.model);
+  const effectiveConfig = resolveEffectivePluginConfig(workspaceRoot, {
+    model: normalizeRequestedModel(options.model),
+    effort: normalizeReasoningEffort(options.effort)
+  });
+  const model = effectiveConfig.model;
+  const effort = effectiveConfig.reasoningEffort;
   const focusText = positionals.join(" ").trim();
   const target = resolveReviewTarget(cwd, {
     base: options.base,
@@ -763,12 +890,16 @@ async function handleReviewCommand(argv, config) {
 
   config.validateRequest?.(target, focusText);
   const metadata = buildReviewJobMetadata(config.reviewName, target);
+  const executionMode = options.background ? "background" : "foreground";
   const job = createCompanionJob({
     prefix: "review",
     kind: metadata.kind,
     title: metadata.title,
     workspaceRoot,
     jobClass: "review",
+    executionMode,
+    model,
+    reasoningEffort: effort,
     summary: metadata.summary
   });
   const reviewRequest = {
@@ -776,6 +907,7 @@ async function handleReviewCommand(argv, config) {
     base: options.base,
     scope: options.scope,
     model,
+    effort,
     focusText,
     reviewName: config.reviewName
   };
@@ -795,7 +927,7 @@ async function handleReviewCommand(argv, config) {
         ...reviewRequest,
         onProgress: progress
       }),
-    { json: options.json }
+    { json: options.json, prompt: focusText || null }
   );
 }
 
@@ -818,8 +950,12 @@ async function handleTask(argv) {
 
   const cwd = resolveCommandCwd(options);
   const workspaceRoot = resolveCommandWorkspace(options);
-  const model = normalizeRequestedModel(options.model);
-  const effort = normalizeReasoningEffort(options.effort);
+  const effectiveConfig = resolveEffectivePluginConfig(workspaceRoot, {
+    model: normalizeRequestedModel(options.model),
+    effort: normalizeReasoningEffort(options.effort)
+  });
+  const model = effectiveConfig.model;
+  const effort = effectiveConfig.reasoningEffort;
   const prompt = readTaskPrompt(cwd, options, positionals);
 
   const resumeLast = Boolean(options["resume-last"] || options.resume);
@@ -841,7 +977,11 @@ async function handleTask(argv) {
     ensureCodexAvailable(cwd);
     requireTaskRequest(prompt, resumeLast);
 
-    const job = buildTaskJob(workspaceRoot, taskMetadata, write);
+    const job = buildTaskJob(workspaceRoot, taskMetadata, write, {
+      executionMode: "background",
+      model,
+      reasoningEffort: effort
+    });
     const request = buildTaskRequest({
       cwd,
       model,
@@ -857,7 +997,11 @@ async function handleTask(argv) {
     return;
   }
 
-  const job = buildTaskJob(workspaceRoot, taskMetadata, write);
+  const job = buildTaskJob(workspaceRoot, taskMetadata, write, {
+    executionMode: "foreground",
+    model,
+    reasoningEffort: effort
+  });
   await runForegroundCommand(
     job,
     (progress) =>
@@ -872,7 +1016,7 @@ async function handleTask(argv) {
         addDirs,
         onProgress: progress
       }),
-    { json: options.json }
+    { json: options.json, prompt: prompt || (resumeLast ? DEFAULT_CONTINUE_PROMPT : null) }
   );
 }
 
@@ -905,14 +1049,25 @@ async function handleWorker(argv, { label, runner }) {
       logFile: storedJob.logFile ?? null
     }
   );
+  const promptText =
+    typeof storedJob.prompt === "string" && storedJob.prompt.trim()
+      ? storedJob.prompt
+      : typeof request.prompt === "string" && request.prompt.trim()
+        ? request.prompt
+        : typeof request.focusText === "string" && request.focusText.trim()
+          ? request.focusText
+          : request.resumeLast
+            ? DEFAULT_CONTINUE_PROMPT
+            : null;
   await runTrackedJob(
     {
       ...storedJob,
+      executionMode: storedJob.executionMode ?? "background",
       workspaceRoot,
       logFile
     },
     () => runner({ ...request, onProgress: progress }),
-    { logFile }
+    { logFile, prompt: promptText }
   );
 }
 
@@ -939,16 +1094,18 @@ async function handleStopBroker(argv) {
     return;
   }
 
-  if (brokerSession.endpoint) {
-    await sendBrokerShutdown(brokerSession.endpoint);
-  }
+  const shutdownAck = brokerSession.endpoint ? await sendBrokerShutdown(brokerSession.endpoint).catch(() => false) : false;
+  const shouldKill =
+    Number.isInteger(brokerSession.pid) &&
+    brokerSession.pid > 0 &&
+    isOwnedBrokerProcess(brokerSession.pid, brokerSession, { requireFiles: !shutdownAck });
   teardownBrokerSession({
     endpoint: brokerSession.endpoint ?? null,
     pidFile: brokerSession.pidFile ?? null,
     logFile: brokerSession.logFile ?? null,
     sessionDir: brokerSession.sessionDir ?? null,
     pid: brokerSession.pid ?? null,
-    killProcess: terminateProcessTree
+    killProcess: shouldKill ? terminateProcessTree : null
   });
   clearBrokerSession(workspaceRoot);
 
@@ -1189,8 +1346,18 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`${message}\n`);
-  process.exitCode = 1;
-});
+function resolveEntryPath(targetPath) {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+if (process.argv[1] && resolveEntryPath(process.argv[1]) === resolveEntryPath(fileURLToPath(import.meta.url))) {
+  main().catch((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`${message}\n`);
+    process.exitCode = 1;
+  });
+}

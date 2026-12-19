@@ -15,7 +15,7 @@ import process from "node:process";
 import { spawn } from "node:child_process";
 import readline from "node:readline";
 import { parseBrokerEndpoint } from "./broker-endpoint.mjs";
-import { ensureBrokerSession, loadBrokerSession } from "./broker-lifecycle.mjs";
+import { clearBrokerSession, ensureBrokerSession, loadBrokerSession, teardownBrokerSession } from "./broker-lifecycle.mjs";
 import { terminateProcessTree } from "./process.mjs";
 
 const PLUGIN_MANIFEST_URL = new URL("../../plugin.json", import.meta.url);
@@ -286,8 +286,14 @@ class BrokerCodexAppServerClient extends AppServerClientBase {
 
   async initialize() {
     await new Promise((resolve, reject) => {
-      const target = parseBrokerEndpoint(this.endpoint);
-      this.socket = net.createConnection({ path: target.path });
+      try {
+        const target = parseBrokerEndpoint(this.endpoint);
+        this.socket = net.createConnection({ path: target.path });
+      } catch (error) {
+        this.handleExit(error);
+        reject(error);
+        return;
+      }
       this.socket.setEncoding("utf8");
       this.socket.on("connect", resolve);
       this.socket.on("data", (chunk) => {
@@ -318,9 +324,11 @@ class BrokerCodexAppServerClient extends AppServerClientBase {
     }
 
     this.closed = true;
-    if (this.socket) {
-      this.socket.end();
+    if (!this.socket || this.socket.destroyed) {
+      this.handleExit(this.exitError);
+      return;
     }
+    this.socket.end();
     await this.exitPromise;
   }
 
@@ -337,19 +345,41 @@ class BrokerCodexAppServerClient extends AppServerClientBase {
 export class CodexAppServerClient {
   static async connect(cwd, options = {}) {
     let brokerEndpoint = null;
+    let loadedSession = null;
     if (!options.disableBroker) {
       brokerEndpoint = options.brokerEndpoint ?? options.env?.[BROKER_ENDPOINT_ENV] ?? process.env[BROKER_ENDPOINT_ENV] ?? null;
       if (!brokerEndpoint && options.reuseExistingBroker) {
-        brokerEndpoint = loadBrokerSession(cwd)?.endpoint ?? null;
+        loadedSession = loadBrokerSession(cwd);
+        brokerEndpoint = loadedSession?.endpoint ?? null;
       }
       if (!brokerEndpoint && !options.reuseExistingBroker) {
         const brokerSession = await ensureBrokerSession(cwd, { env: options.env });
         brokerEndpoint = brokerSession?.endpoint ?? null;
       }
     }
-    const client = brokerEndpoint
-      ? new BrokerCodexAppServerClient(cwd, { ...options, brokerEndpoint })
-      : new SpawnedCodexAppServerClient(cwd, options);
+
+    if (brokerEndpoint) {
+      const brokerClient = new BrokerCodexAppServerClient(cwd, { ...options, brokerEndpoint });
+      try {
+        await brokerClient.initialize();
+        return brokerClient;
+      } catch (error) {
+        await brokerClient.close().catch(() => {});
+        if (!loadedSession) {
+          throw error;
+        }
+        teardownBrokerSession({
+          endpoint: loadedSession.endpoint ?? null,
+          pidFile: loadedSession.pidFile ?? null,
+          logFile: loadedSession.logFile ?? null,
+          sessionDir: loadedSession.sessionDir ?? null,
+          pid: loadedSession.pid ?? null
+        });
+        clearBrokerSession(cwd);
+      }
+    }
+
+    const client = new SpawnedCodexAppServerClient(cwd, options);
     await client.initialize();
     return client;
   }

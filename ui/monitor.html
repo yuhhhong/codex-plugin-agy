@@ -1,0 +1,2697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Codex Plugin Agy</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg-1: var(--color-background-primary, #f7f8fa);
+  --bg-2: var(--color-background-secondary, #ffffff);
+  --bg-3: var(--color-background-tertiary, #eef1f5);
+  --text-1: var(--color-text-primary, #17191c);
+  --text-2: var(--color-text-secondary, #525965);
+  --text-3: var(--color-text-tertiary, #5f6775);
+  --border-1: var(--color-border-primary, #dde2ea);
+  --border-2: var(--color-border-secondary, #e9edf3);
+  --accent: var(--color-text-info, #2563eb);
+  --accent-solid: #2563eb;
+  --accent-bg: var(--color-background-info, rgba(37, 99, 235, 0.1));
+  --ok: var(--color-text-success, #15803d);
+  --ok-bg: var(--color-background-success, rgba(22, 163, 74, 0.12));
+  --warn: var(--color-text-warning, #b45309);
+  --warn-bg: var(--color-background-warning, rgba(217, 119, 6, 0.13));
+  --danger: var(--color-text-danger, #b91c1c);
+  --danger-bg: var(--color-background-danger, rgba(220, 38, 38, 0.12));
+  --cat-task: #2f6feb;
+  --cat-review: #8250df;
+  --cat-gate: #cf7a12;
+  --bar-neutral: #475569;
+  --chart-line: #334155;
+  --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+:root[data-theme="dark"] {
+  --bg-1: var(--color-background-primary, #111317);
+  --bg-2: var(--color-background-secondary, #181b21);
+  --bg-3: var(--color-background-tertiary, #222630);
+  --text-1: var(--color-text-primary, #edf0f5);
+  --text-2: var(--color-text-secondary, #a2aab8);
+  --text-3: var(--color-text-tertiary, #8c95a6);
+  --border-1: var(--color-border-primary, #2c3240);
+  --border-2: var(--color-border-secondary, #232833);
+  --accent: var(--color-text-info, #60a5fa);
+  --accent-solid: #2563eb;
+  --accent-bg: var(--color-background-info, rgba(96, 165, 250, 0.14));
+  --ok: var(--color-text-success, #4ade80);
+  --ok-bg: var(--color-background-success, rgba(74, 222, 128, 0.14));
+  --warn: var(--color-text-warning, #fbbf24);
+  --warn-bg: var(--color-background-warning, rgba(251, 191, 36, 0.14));
+  --danger: var(--color-text-danger, #f87171);
+  --danger-bg: var(--color-background-danger, rgba(248, 113, 113, 0.15));
+  --cat-task: #58a6ff;
+  --cat-review: #a371f7;
+  --cat-gate: #f0b429;
+  --bar-neutral: #94a3b8;
+  --chart-line: #cbd5e1;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 0; background: var(--bg-1); color: var(--text-1); font-family: var(--font); font-size: 13px; line-height: 1.45; }
+.app { display: flex; flex-direction: column; min-height: 100vh; }
+.topbar { position: sticky; top: 0; z-index: 20; background: var(--bg-2); border-bottom: 1px solid var(--border-1); padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.topbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14px; }
+.brand-dot { width: 9px; height: 9px; border-radius: 99px; background: var(--accent); flex: none; }
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 550; background: var(--bg-3); color: var(--text-2); border: 1px solid var(--border-2); }
+.badge.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.badge.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.badge.danger { background: var(--danger-bg); color: var(--danger); border-color: transparent; }
+.badge.info { background: var(--accent-bg); color: var(--accent); border-color: transparent; }
+.quota-strip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.quota-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 8px; background: var(--bg-3); border: 1px solid var(--border-2); font-size: 11px; color: var(--text-2); }
+.quota-bar { width: 44px; height: 5px; border-radius: 99px; background: var(--border-1); overflow: hidden; }
+.quota-fill { height: 100%; border-radius: 99px; background: var(--ok); }
+.quota-fill.mid { background: var(--accent); }
+.quota-fill.high { background: var(--warn); }
+.quota-fill.crit { background: var(--danger); }
+.controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+select, input[type="text"], input[type="search"] {
+  background: var(--bg-1); color: var(--text-1); border: 1px solid var(--border-1);
+  border-radius: 7px; height: 34px; padding: 0 10px; font: inherit; font-size: 12.5px;
+  outline: none; max-width: 100%; transition: border-color 0.12s;
+}
+select {
+  appearance: none; -webkit-appearance: none; padding-right: 30px; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%237b8391' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 12px 12px;
+}
+.topbar select, .topbar input, .card-head input[type="search"] { height: 30px; font-size: 12px; }
+.field select, .field input[type="text"] { width: 100%; }
+select:focus, input:focus { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button { font: inherit; font-size: 12px; cursor: pointer; border-radius: 7px; padding: 5px 10px; border: 1px solid var(--border-1); background: var(--bg-2); color: var(--text-1); display: inline-flex; align-items: center; gap: 5px; transition: background 0.12s; }
+button:hover:not(:disabled) { background: var(--bg-3); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.primary { background: var(--accent-solid); color: #fff; border-color: transparent; }
+button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent-solid); }
+button.danger { color: var(--danger); border-color: var(--danger-bg); background: var(--danger-bg); }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-2); padding: 0 14px; background: var(--bg-2); }
+.tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 8px 10px; color: var(--text-2); font-weight: 550; }
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.notice { margin: 10px 14px 0; padding: 8px 10px; border-radius: 8px; font-size: 12px; background: var(--accent-bg); color: var(--accent); border: 1px solid var(--border-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notice.error { background: var(--danger-bg); color: var(--danger); }
+.notice-text { flex: 1; min-width: 0; word-break: break-word; }
+.notice-close { flex: none; border: 0; background: transparent; color: currentColor; padding: 0 4px; border-radius: 4px; font-size: 15px; line-height: 1.2; opacity: 0.72; }
+.notice-close:hover:not(:disabled) { opacity: 1; background: rgba(127, 127, 127, 0.14); }
+.main { padding: 12px 14px 24px; display: flex; flex-direction: column; gap: 12px; }
+.card { background: var(--bg-2); border: 1px solid var(--border-1); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.card-title { font-weight: 650; font-size: 13px; }
+.card-sub-meta { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.card-sub-entry { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.meta-dot { color: var(--text-3); font-size: 12px; }
+.path-crumb { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px; background: var(--bg-3); border: 1px solid var(--border-2); color: var(--text-1); font-size: 11.5px; font-weight: 500; }
+.muted { color: var(--text-2); font-size: 12px; }
+.mono { font-family: var(--mono); font-size: 11.5px; }
+.filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chip { padding: 3px 9px; border-radius: 99px; font-size: 11.5px; border: 1px solid var(--border-1); background: var(--bg-2); color: var(--text-2); cursor: pointer; }
+.chip.active { background: var(--accent-bg); color: var(--accent); border-color: transparent; font-weight: 600; }
+.job-list { display: flex; flex-direction: column; gap: 8px; }
+.job-row { border: 1px solid var(--border-1); border-radius: 9px; padding: 10px 11px; background: var(--bg-2); display: flex; flex-direction: column; gap: 6px; cursor: pointer; transition: border-color 0.12s; }
+.job-row:hover { border-color: var(--accent); }
+.job-row.live { border-left: 3px solid var(--accent); }
+.job-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.job-title { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pulse { width: 7px; height: 7px; border-radius: 99px; background: var(--accent); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.5); animation: pulse 1.6s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0); } 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); } }
+.job-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-2); }
+.job-summary { color: var(--text-2); font-size: 12px; word-break: break-word; }
+.finding { border: 1px solid var(--border-1); border-radius: 8px; padding: 9px 10px; background: var(--bg-1); display: flex; gap: 9px; align-items: flex-start; }
+.finding input[type="checkbox"] { margin-top: 3px; accent-color: var(--accent); cursor: pointer; }
+.finding-body { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.finding-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; font-size: 12.5px; }
+.sev-critical, .sev-high { background: var(--danger-bg); color: var(--danger); }
+.sev-medium { background: var(--warn-bg); color: var(--warn); }
+.sev-low { background: var(--accent-bg); color: var(--accent); }
+.pre-box { background: var(--bg-1); border: 1px solid var(--border-2); border-radius: 8px; padding: 10px; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; margin: 0; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; }
+.kpi { background: var(--bg-1); border: 1px solid var(--border-2); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+.kpi-val { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.kpi-label { font-size: 11.5px; color: var(--text-2); }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label, .field-label { font-size: 12px; font-weight: 550; color: var(--text-2); }
+.ws-readonly { background: var(--bg-1); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.ws-readonly-name { font-weight: 600; font-size: 12.5px; color: var(--text-1); word-break: break-word; }
+.ws-readonly-path { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); word-break: break-all; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.switch { position: relative; width: 38px; height: 22px; border-radius: 99px; background: var(--border-1); border: 0; padding: 2px; transition: background 0.15s; flex: none; }
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch::after { content: ""; display: block; width: 18px; height: 18px; border-radius: 99px; background: #fff; transition: transform 0.15s; }
+.switch[aria-checked="true"]::after { transform: translateX(16px); }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-2); }
+th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
+.empty { text-align: center; padding: 24px 12px; color: var(--text-3); font-size: 12.5px; }
+.subtabs { display: flex; gap: 6px; }
+.lang-banner {
+  background: var(--bg-2); border: 1px solid var(--border-1); border-left: 3px solid var(--accent);
+  border-radius: 10px; padding: 11px 14px; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+}
+.lang-title { font-weight: 700; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+.seg-group {
+  display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-3); border: 1px solid var(--border-1); gap: 3px;
+}
+.seg-btn {
+  border: 0; border-radius: 7px; padding: 6px 14px; font-weight: 600; font-size: 12.5px;
+  background: transparent; color: var(--text-2);
+}
+.seg-btn:hover:not(:disabled) { color: var(--text-1); background: var(--bg-2); }
+.seg-btn.active { background: var(--accent-solid); color: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
+.seg-btn.active:hover:not(:disabled) { background: var(--accent-solid); color: #fff; }
+.seg-group.compact .seg-btn { padding: 4px 11px; font-size: 12px; }
+.analytics-bar { padding: 2px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.analytics-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.analytics-filters select { height: 32px; font-size: 12.5px; min-width: 156px; background: var(--bg-2); }
+.analytics-card { background: var(--bg-2); border: 1px solid var(--border-1); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.analytics-card .card-title { font-size: 13.5px; letter-spacing: -0.01em; }
+.kpi-strip { background: var(--bg-2); border: 1px solid var(--border-1); border-radius: 10px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: hidden; }
+.kpi-cell { padding: 15px 18px; display: flex; flex-direction: column; gap: 6px; border-right: 1px solid var(--border-2); }
+.kpi-cell:last-child { border-right: 0; }
+.kpi-cell .kpi-label { font-size: 12px; color: var(--text-2); font-weight: 500; }
+.kpi-cell .kpi-val { font-size: 24px; font-weight: 700; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.kpi-sub { font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-cell:nth-child(2n) { border-right: 0; }
+  .kpi-cell:nth-child(-n+2) { border-bottom: 1px solid var(--border-2); }
+}
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.legend-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-2); }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 99px; display: inline-block; flex: none; }
+.dot.task { background: var(--cat-task); }
+.dot.review { background: var(--cat-review); }
+.dot.gate { background: var(--cat-gate); }
+.dot.line { width: 12px; height: 2px; border-radius: 2px; background: var(--chart-line); }
+.table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.data-table { width: 100%; min-width: 660px; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+.data-table th { padding: 8px 10px; font-size: 11.5px; color: var(--text-2); font-weight: 600; border-bottom: 1px solid var(--border-1); white-space: nowrap; }
+.data-table th.sortable { cursor: pointer; user-select: none; transition: color 0.16s cubic-bezier(0.22, 1, 0.36, 1); }
+.data-table th.sortable:hover { color: var(--text-1); }
+.data-table td { padding: 11px 10px; border-bottom: 1px solid var(--border-2); vertical-align: middle; font-variant-numeric: tabular-nums; }
+.data-table th:first-child, .data-table td:first-child { padding-left: 4px; }
+.data-table th:last-child, .data-table td:last-child { padding-right: 4px; }
+.data-table tbody tr:last-child td { border-bottom: 0; }
+.data-table tbody tr.clickable { cursor: pointer; transition: background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1); }
+.data-table tbody tr.clickable:hover { background: var(--bg-1); }
+.data-table tbody tr.selected { background: var(--accent-bg); }
+.bar-cell { display: grid; grid-template-columns: minmax(82px, auto) minmax(40px, 1fr); align-items: center; gap: 8px; }
+.bar-cell-val { display: flex; align-items: baseline; justify-content: flex-start; gap: 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar-pct { font-size: 11.5px; color: var(--text-3); }
+.bar-track { height: 6px; border-radius: 99px; background: var(--bg-3); overflow: hidden; display: flex; }
+.bar-fill { height: 100%; min-width: 2px; }
+.bar-fill.task { background: var(--cat-task); }
+.bar-fill.review { background: var(--cat-review); }
+.bar-fill.gate { background: var(--cat-gate); }
+.bar-fill.neutral { background: var(--bar-neutral); }
+.ws-mix-cell { display: grid; grid-template-columns: 32px minmax(48px, 1fr); align-items: center; gap: 8px; }
+.ws-name-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ws-name-text { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-wrap { display: grid; grid-template-columns: 48px 1fr 36px; grid-template-rows: 184px 18px; column-gap: 10px; row-gap: 8px; align-items: stretch; padding-top: 4px; }
+.combo-yaxis { position: relative; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.combo-yaxis span { position: absolute; left: 0; right: 0; line-height: 1; transform: translateY(-50%); }
+.combo-yaxis span.at-top { top: 0; }
+.combo-yaxis span.at-mid { top: 50%; }
+.combo-yaxis span.at-bot { top: 100%; }
+.combo-yaxis.left { text-align: right; }
+.combo-yaxis.right { text-align: left; }
+.combo-plot { position: relative; border-bottom: 1px solid var(--border-1); }
+.combo-gridline { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--border-2); pointer-events: none; }
+.combo-cols { position: absolute; inset: 0; display: grid; align-items: end; gap: 0; z-index: 2; }
+.combo-col { height: 100%; padding: 0 1px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; border-radius: 4px 4px 0 0; cursor: default; transition: background-color 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
+.combo-col:hover { background: var(--accent-bg); }
+.combo-col:hover .combo-bar-stack { opacity: 1; }
+.combo-bar-stack { width: min(24px, 72%); display: flex; flex-direction: column-reverse; overflow: hidden; border-radius: 4px 4px 0 0; opacity: 0.9; transition: opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
+.combo-seg { width: 100%; }
+.combo-seg.task { background: var(--cat-task); }
+.combo-seg.review { background: var(--cat-review); }
+.combo-seg.gate { background: var(--cat-gate); }
+.combo-line-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; overflow: visible; }
+.combo-dot { position: absolute; width: 8px; height: 8px; border-radius: 99px; background: var(--bg-2); border: 2px solid var(--chart-line); box-shadow: 0 0 0 2px var(--bg-2); transform: translate(-50%, 50%); pointer-events: none; z-index: 4; }
+.combo-xlabels { grid-column: 2; position: relative; height: 18px; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.combo-xlabel { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; line-height: 18px; }
+.combo-xlabel.align-start { transform: none; }
+.combo-xlabel.align-end { transform: translateX(-100%); }
+.chart-tip { position: fixed; z-index: 999; pointer-events: none; background: var(--bg-2); color: var(--text-1); border: 1px solid var(--border-1); border-radius: 8px; padding: 9px 11px; font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); max-width: 260px; font-variant-numeric: tabular-nums; line-height: 1.5; }
+.chart-tip-title { font-weight: 700; margin-bottom: 4px; }
+.chart-tip-row { display: flex; justify-content: space-between; gap: 16px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span id="brand-title">Codex Plugin Agy</span>
+        <span id="auth-badge" class="badge">Connecting…</span>
+      </div>
+      <div id="topbar-controls" class="controls hidden">
+        <button id="btn-refresh" type="button">Refresh</button>
+      </div>
+    </div>
+    <div id="quota-strip" class="quota-strip hidden"></div>
+  </header>
+  <nav id="console-tabs" class="tabs hidden" role="tablist">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="config" type="button"></button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="analytics" type="button"></button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="runtime" type="button"></button>
+  </nav>
+  <nav id="tasks-tabs" class="tabs hidden" role="tablist">
+    <button class="tab active" role="tab" aria-selected="true" data-tasks-tab="tasks" type="button"></button>
+    <button class="tab" role="tab" aria-selected="false" data-tasks-tab="workspace" type="button"></button>
+  </nav>
+  <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+  <main id="main" class="main"></main>
+  <div id="chart-tip" class="chart-tip hidden" role="tooltip"></div>
+</div>
+<script>
+(() => {
+  "use strict";
+  const PROTOCOL = "2026-01-26";
+  const EFFORT_OPTIONS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+  const params = new URLSearchParams(location.search);
+  const IS_DEMO = params.get("demo") === "1";
+
+  const I18N = {
+    en: {
+      brandConsole: "Codex Plugin Agy", brandTasks: "Codex Plugin Agy", refresh: "Refresh", refreshing: "Refreshing status & quota…", dismiss: "Dismiss",
+      connecting: "Connecting…", loading: "Loading data…", unknown: "Unknown",
+      tabConfig: "Configuration", tabAnalytics: "Analytics", tabRuntime: "Environment & Auth",
+      tabTasks: "Tasks", tabWorkspace: "Workspace",
+      overridesTitle: "Customized Workspaces", overridesSub: "Customized workspaces only",
+      overridesEntryLabel: "Configure in:", overridesEntryPath: "Side Pane → Plugins → Codex Plugin Agy → Workspace",
+      noOverrides: "All workspaces use plugin global defaults.",
+      colGate: "Stop Gate", colModelOverride: "Model Override", colEffortOverride: "Effort Override",
+      resetDefault: "Reset", msgResetWs: "Workspace reset to global defaults.",
+      leftPct: "left", resetsIn: "resets in", resetsSoon: "resets <1m",
+      unauthQuotaNote: "Not logged in to Codex.", codexMissingNote: "Codex CLI is not installed. Install @openai/codex first.",
+      statusDone: "Completed", statusGateBlocked: "Gate Blocked", statusGateApproved: "Gate Approved",
+      statusCancelled: "Cancelled", statusFailed: "Failed", statusRunning: "Running", statusQueued: "Queued",
+      phaseStarting: "Starting", phaseInvestigating: "Investigating", phaseEditing: "Editing", phaseReviewing: "Reviewing", phaseFinalizing: "Finalizing", phaseRunning: "Running", phaseQueued: "Queued",
+      modeFg: "Foreground", modeBg: "Background", modeGate: "Stop Gate",
+      filterAll: "All", filterLive: "Active", filterFg: "Foreground", filterBg: "Background",
+      filterGate: "Stop Gate", filterReview: "Review", filterTask: "Rescue",
+      searchPlaceholder: "Search job / model / summary…", noJobs: "No tasks in this session yet.",
+      back: "← Back", selectAll: "Select All", clear: "Clear",
+      sendFindings: "Send Selected to Chat", copyFindings: "Copy Fix Prompt",
+      sendReport: "Send Report to Chat", copyReport: "Copy Report",
+      cancelJob: "Cancel Job", confirmCancel: "Click Again to Confirm",
+      findingsBadge: (n) => `${n} ${n === 1 ? "Finding" : "Findings"}`,
+      findingsCount: (n, s) => `${n} finding(s) (${s} selected)`, recommendation: "Fix:",
+      noFindings: "No structured findings for this job. Switch to Output or Logs to inspect details.",
+      tabFindings: "Findings", tabOutput: "Final Output", tabPrompt: "Prompt", tabLogs: "Execution Logs", logTail: "(tail)",
+      noOutput: "(No final output)", noPrompt: "(No prompt recorded)", noLogs: "(No log file)",
+      project: "Project", model: "Model", duration: "Duration", codexDefault: "Codex Default",
+      effectiveTitle: "Effective Settings for Current Workspace (CLI > Workspace > Global > Codex)",
+      gateLabel: "Stop Review Gate", enabled: "Enabled", disabled: "Disabled", perWorkspaceNote: "Per-workspace toggle",
+      effModel: "Effective Model", effEffort: "Effective Reasoning Effort", authProvider: "Auth & Provider", source: "Source",
+      srcWorkspace: "Workspace override", srcGlobal: "Plugin global", srcCodex: "Codex config.toml", srcCli: "CLI flag",
+      wsConfigTitle: "Workspace Configuration", wsBadge: "Current workspace only",
+      currentWorkspace: "Current Workspace", customModelOpt: "Custom model ID…", customModelPlaceholder: "Enter custom model ID (e.g. gpt-5.3-codex)",
+      gateTitle: "Stop Review Gate", gateDesc: "Automatically run a read-only Codex review before Antigravity finishes code edits and block on material defects.",
+      wsModelLabel: "Workspace Default Model (blank inherits global; custom API model IDs allowed)",
+      wsEffortLabel: "Workspace Default Reasoning Effort", inheritGlobal: "Inherit plugin global",
+      saveWs: "Save Workspace", clearWs: "Reset Model & Effort",
+      globalTitle: "Plugin Global Defaults", globalBadge: "Inherited by all workspaces",
+      langLabel: "Language / 语言", langDesc: "Switch display language for Codex Plugin Agy panels (default: English).",
+      langEn: "English", langZh: "简体中文",
+      globalModelLabel: "Global Default Model (blank inherits Codex config.toml; pick or type any model ID)",
+      globalEffortLabel: "Global Default Reasoning Effort", inheritCodex: "Inherit Codex config.toml",
+      apiEffortHint: "Tip: For API Key or custom providers that do not support reasoning effort, leave it blank.",
+      saveGlobal: "Save Global Defaults", resetGlobal: "Reset to Codex Defaults",
+      codexCfgTitle: "Codex CLI Configuration (Read-only Reference)", codexCfgSub: "From config/read & ~/.codex/config.toml",
+      codexCfgModel: "Primary Model (Tasks / Default)", codexCfgReviewModel: "Built-in Review Model", codexCfgFollowDefault: "Follows default model",
+      codexCfgEffort: "Reasoning Effort", codexCfgProviderSandbox: "Provider / Sandbox", codexCfgDefaultVal: "default",
+      ariaLanguage: "Language", ariaTimeRange: "Time Range", ariaCustomModel: "Custom model ID",
+      errTimeout: "Request timed out", errToolFailed: "Tool call failed", errInitFailed: "Init failed", errCallFailed: "Call failed",
+      kpiTotal: "Total Jobs", kpiTokens: "Total Tokens", kpiAvgTokTitle: "Avg Tokens / Run", kpiAvgDurTitle: "Avg Duration",
+      kpiTrackedOf: (n, t) => `Tracked ${n}/${t}`, kpiCacheHit: (p) => `Cache ${p}%`,
+      kpiInOut: (i, o) => `In ${i} · Out ${o}`, kpiSuccessShort: (p) => `Success ${p}%`,
+      kpiGateShort: (b, t) => `Gate blocked ${b}/${t}`,
+      kpiCatBreakdown: (t, r, g) => `Rescue ${t} · Review ${r} · Gate ${g}`,
+      range7d: "7D", range30d: "30D", range90d: "90D", rangeAll: "All",
+      allWorkspaces: "All Workspaces",
+      catSectionTitle: "By Mode",
+      catTask: "Rescue", catReview: "Review", catGate: "Stop Gate",
+      colMode: "Mode", colJobsShare: "Jobs (Share)", colTokShare: "Tokens (Share)", colAvgTok: "Avg Tokens", colAvgTime: "Avg Time", colOutcome: "Outcome",
+      colRuns: "Jobs", colSuccess: "Success", colTokens: "Tokens", colWorkspace: "Workspace", colResult: "Result",
+      trendTitle: "Tokens & Jobs Trend", trendJobsAxis: "Jobs (line)", trendEmpty: "No runs in selected scope.",
+      wsSectionTitle: "By Workspace", wsClickHint: "Click column header to sort · click row to filter",
+      colComposition: "Jobs & Mode Mix",
+      noAnalytics: "No analytics data in this scope.",
+      blocked: "Blocked",
+      envTitle: "Environment & Authentication Diagnostics", recheck: "Re-check",
+      ready: "Ready", missing: "Missing", error: "Error",
+      rowAuth: "Auth Mode", rowStateDir: "State Dir",
+      authHintUnauth: "Run `codex login` or configure `OPENAI_API_KEY` (`codex login --with-api-key`).",
+      brokerTitle: "Shared codex app-server Brokers", brokerSub: "Auto-exits after 30m idle",
+      noBrokers: "No registered brokers right now. One starts automatically on the first review or task.",
+      running: "Running", stale: "Stale", stopBroker: "Stop Broker", cleanStale: "Clean Stale",
+      msgSent: "Sent selected findings to the current conversation.",
+      msgCopied: "No bound conversation on this view; copied fix prompt to clipboard.",
+      msgCopyUnsupported: "Clipboard API is unavailable in this view; please copy manually.",
+      msgSavedWs: "Workspace configuration saved.", msgSavedGlobal: "Global defaults saved.",
+      msgGateOn: "Stop Review Gate enabled for this workspace.", msgGateOff: "Stop Review Gate disabled for this workspace.",
+      msgRuntimeUpdated: "Environment diagnostics & quota refreshed.",
+      authUnauth: "Not logged in", authMissing: "Codex missing", authError: "Probe failed",
+      authDetailChatgpt: (ws) => (ws ? `ChatGPT account (${ws})` : "ChatGPT account"),
+      authDetailApiKey: (p, h) => (h ? `API Key (${p} · ${h})` : `API Key (${p})`),
+      authDetailCustom: (p, h) => (h ? `Custom Provider (${p} · ${h})` : `Custom Provider (${p})`),
+      actJobCancelled: (id) => `Cancelled job ${id}.`,
+      actJobAlreadyTerminal: (id, st) => `Job ${id} is already ${st}.`,
+      actJobNotFound: (id) => `Job ${id} no longer exists.`,
+      actJobCancelBrokerFailed: (id, reason) => `Failed to cancel job ${id}: shared broker failed to interrupt remote turn (${reason}); the job may still be running.`,
+      actJobCancelFailed: (id, reason) => `Failed to cancel job ${id}: ${reason}`,
+      actJobCancelStillRunning: (id) => `Failed to cancel job ${id}: job process is still running.`,
+      actBrokerNone: "No registered broker found for this workspace.",
+      actBrokerStopped: (ws) => `Stopped shared broker for ${ws}.`,
+      actBrokerCleanedStale: (ws) => `Cleaned stale broker record for ${ws}.`,
+      fixHeader: (title, id, n) => `Please fix the following ${n} finding(s) from Codex review (${title} / ${id}):`,
+      reportHeader: "Please review this Codex report and address the valid issues:"
+    },
+    zh: {
+      brandConsole: "Codex Plugin Agy", brandTasks: "Codex Plugin Agy", refresh: "刷新", refreshing: "正在刷新状态与配额…", dismiss: "关闭",
+      connecting: "连接中…", loading: "正在加载数据…", unknown: "未知",
+      tabConfig: "配置管理", tabAnalytics: "统计分析", tabRuntime: "环境与登录",
+      tabTasks: "当前任务", tabWorkspace: "工作区配置",
+      overridesTitle: "已自定义的工作区总览", overridesSub: "仅显示自定义配置的工作区",
+      overridesEntryLabel: "修改入口：", overridesEntryPath: "侧面板 → 插件 → Codex Plugin Agy → 工作区配置",
+      noOverrides: "所有工作区均使用全局默认配置",
+      colGate: "自动门禁", colModelOverride: "模型覆盖", colEffortOverride: "强度覆盖",
+      resetDefault: "恢复默认", msgResetWs: "已将该工作区恢复为全局默认。",
+      leftPct: "剩余", resetsIn: "后重置", resetsSoon: "<1m 后重置",
+      unauthQuotaNote: "未登录 Codex，无法查询订阅配额。", codexMissingNote: "Codex CLI 不可用，请先安装 @openai/codex。",
+      statusDone: "已完成", statusGateBlocked: "门禁拦截", statusGateApproved: "门禁放行",
+      statusCancelled: "已取消", statusFailed: "失败", statusRunning: "运行中", statusQueued: "排队中",
+      phaseStarting: "启动中", phaseInvestigating: "排查中", phaseEditing: "编辑中", phaseReviewing: "审查中", phaseFinalizing: "收尾中", phaseRunning: "运行中", phaseQueued: "排队中",
+      modeFg: "前台", modeBg: "后台", modeGate: "Stop Gate",
+      filterAll: "全部", filterLive: "运行中", filterFg: "前台", filterBg: "后台",
+      filterGate: "Stop Gate", filterReview: "审查", filterTask: "委托",
+      searchPlaceholder: "搜索任务 / 模型 / 摘要…", noJobs: "当前会话暂无 Codex 任务记录。",
+      back: "← 返回", selectAll: "全选", clear: "清空",
+      sendFindings: "发送选中项到对话修复", copyFindings: "复制选中项修复提示",
+      sendReport: "发送报告到对话", copyReport: "复制报告",
+      cancelJob: "取消任务", confirmCancel: "再次点击确认取消",
+      findingsBadge: (n) => `${n} 条问题`,
+      findingsCount: (n, s) => `共 ${n} 条问题（已选 ${s} 条）`, recommendation: "建议：",
+      noFindings: "此任务没有结构化问题记录，可切换到「最终输出」或「执行日志」查看。",
+      tabFindings: "问题列表", tabOutput: "最终输出", tabPrompt: "任务指令", tabLogs: "执行日志", logTail: "(尾部)",
+      noOutput: "(暂无最终输出)", noPrompt: "(暂无任务指令)", noLogs: "(暂无日志文件)",
+      project: "项目", model: "模型", duration: "耗时", codexDefault: "Codex 默认",
+      effectiveTitle: "当前工作区实际生效配置（优先级：CLI > 工作区 > 插件全局 > Codex）",
+      gateLabel: "Stop Review Gate", enabled: "已开启", disabled: "已关闭", perWorkspaceNote: "按工作区独立生效",
+      effModel: "生效模型", effEffort: "生效推理强度", authProvider: "认证与 Provider", source: "来源",
+      srcWorkspace: "工作区覆盖", srcGlobal: "插件全局", srcCodex: "Codex config.toml", srcCli: "CLI 参数",
+      wsConfigTitle: "工作区配置", wsBadge: "仅影响当前工作区",
+      currentWorkspace: "当前工作区", customModelOpt: "自定义模型 ID…", customModelPlaceholder: "请输入自定义模型 ID（如 gpt-5.3-codex）",
+      gateTitle: "Stop Review Gate 自动门禁", gateDesc: "每轮修改代码结束前自动用 Codex 只读审查未提交改动，存在实质缺陷时拦截修复。",
+      wsModelLabel: "工作区默认模型（留空继承插件全局；API 模式可手填任意模型 ID）",
+      wsEffortLabel: "工作区默认推理强度", inheritGlobal: "继承插件全局",
+      saveWs: "保存工作区配置", clearWs: "清除模型与强度覆盖",
+      globalTitle: "插件全局默认配置", globalBadge: "所有工作区默认继承",
+      langLabel: "语言设置 / Language", langDesc: "切换 Codex Plugin Agy 面板显示语言（默认英文，点击立即生效）。",
+      langEn: "English", langZh: "简体中文",
+      globalModelLabel: "全局默认模型（留空继承 Codex config.toml；支持下拉或手填）",
+      globalEffortLabel: "全局默认推理强度", inheritCodex: "继承 Codex config.toml",
+      apiEffortHint: "提示：若使用 API Key 或第三方 Provider 且模型不支持推理强度，建议留空。",
+      saveGlobal: "保存全局默认", resetGlobal: "恢复继承 Codex",
+      codexCfgTitle: "Codex CLI 当前配置（只读参考）", codexCfgSub: "来自 config/read 与 ~/.codex/config.toml",
+      codexCfgModel: "主模型（任务委派 / 默认模型）", codexCfgReviewModel: "内置审查模型", codexCfgFollowDefault: "跟随默认模型",
+      codexCfgEffort: "推理强度", codexCfgProviderSandbox: "Provider / 沙箱", codexCfgDefaultVal: "默认",
+      ariaLanguage: "语言设置", ariaTimeRange: "统计时间范围", ariaCustomModel: "自定义模型 ID",
+      errTimeout: "请求超时", errToolFailed: "工具调用失败", errInitFailed: "初始化失败", errCallFailed: "调用失败",
+      kpiTotal: "累计任务数", kpiTokens: "总 Token 消耗", kpiAvgTokTitle: "平均 Token / 次", kpiAvgDurTitle: "平均耗时",
+      kpiTrackedOf: (n, t) => `已采集 ${n}/${t} 次`, kpiCacheHit: (p) => `缓存命中 ${p}%`,
+      kpiInOut: (i, o) => `输入 ${i} · 输出 ${o}`, kpiSuccessShort: (p) => `成功率 ${p}%`,
+      kpiGateShort: (b, t) => `门禁拦截 ${b}/${t}`,
+      kpiCatBreakdown: (t, r, g) => `委派 ${t} · 审查 ${r} · 门禁 ${g}`,
+      range7d: "近 7 天", range30d: "近 30 天", range90d: "近 90 天", rangeAll: "全部",
+      allWorkspaces: "全部工作区",
+      catSectionTitle: "按模式对比",
+      catTask: "委派", catReview: "审查", catGate: "门禁",
+      colMode: "模式", colJobsShare: "任务数（占比）", colTokShare: "总 Token（占比）", colAvgTok: "平均 Token", colAvgTime: "平均耗时", colOutcome: "成功率 / 拦截",
+      colRuns: "任务数", colSuccess: "成功率", colTokens: "总 Token", colWorkspace: "工作区", colResult: "结果",
+      trendTitle: "Token 消耗与任务数趋势", trendJobsAxis: "任务数（折线）", trendEmpty: "当前筛选范围内暂无任务记录。",
+      wsSectionTitle: "按工作区对比", wsClickHint: "点击列头排序 · 点击行切换该工作区",
+      colComposition: "任务数与模式构成",
+      noAnalytics: "当前筛选范围内暂无统计数据。",
+      blocked: "拦截",
+      envTitle: "运行环境与登录认证体检", recheck: "重新体检",
+      ready: "就绪", missing: "缺失", error: "异常",
+      rowAuth: "认证模式", rowStateDir: "状态目录",
+      authHintUnauth: "请运行 `codex login` 或配置 `OPENAI_API_KEY`（`codex login --with-api-key`）。",
+      brokerTitle: "共享 codex app-server Broker", brokerSub: "30 分钟空闲自动回收",
+      noBrokers: "当前没有活跃 Broker（首次运行 Review 或 Task 时自动按需拉起）。",
+      running: "运行中", stale: "已失效", stopBroker: "停止 Broker", cleanStale: "清理记录",
+      msgSent: "已将选中问题发送到当前对话。",
+      msgCopied: "当前视图无绑定对话，已将修复提示复制到剪贴板。",
+      msgCopyUnsupported: "当前视图不支持剪贴板写入，请手动复制。",
+      msgSavedWs: "工作区配置已保存。", msgSavedGlobal: "全局默认配置已保存。",
+      msgGateOn: "已为当前工作区开启 Stop Review Gate。", msgGateOff: "已关闭当前工作区 Stop Review Gate。",
+      msgRuntimeUpdated: "环境体检与配额已更新。",
+      authUnauth: "未登录", authMissing: "Codex 未安装", authError: "探测失败",
+      authDetailChatgpt: (ws) => (ws ? `ChatGPT 账号登录（${ws}）` : "ChatGPT 账号登录"),
+      authDetailApiKey: (p, h) => (h ? `API Key 模式（${p} · ${h}）` : `API Key 模式（${p}）`),
+      authDetailCustom: (p, h) => (h ? `自定义 Provider（${p} · ${h}）` : `自定义 Provider（${p}）`),
+      actJobCancelled: (id) => `已取消任务 ${id}。`,
+      actJobAlreadyTerminal: (id, st) => `任务 ${id} 已处于终态（${st}）。`,
+      actJobNotFound: (id) => `任务 ${id} 已不存在。`,
+      actJobCancelBrokerFailed: (id, reason) => `取消任务 ${id} 失败：共享 Broker 中断远端 turn 失败（${reason}），任务可能仍在运行。`,
+      actJobCancelFailed: (id, reason) => `取消任务 ${id} 失败：${reason}`,
+      actJobCancelStillRunning: (id) => `取消任务 ${id} 失败：任务进程仍在运行。`,
+      actBrokerNone: "该工作区当前没有登记的 Broker。",
+      actBrokerStopped: (ws) => `已停止 ${ws} 的共享 Broker。`,
+      actBrokerCleanedStale: (ws) => `已清理 ${ws} 的过期 Broker 登记。`,
+      fixHeader: (title, id, n) => `请修复以下来自 Codex 审查（${title} / ${id}）的 ${n} 个问题：`,
+      reportHeader: "请参考以下 Codex 报告并处理其中有效问题："
+    }
+  };
+
+  const parentWin = window.parent;
+  let parentOrigin = "*";
+  let nextRpcId = 2;
+  const pending = new Map();
+  let hostCapabilities = {};
+  let ready = false;
+  let pollTimer = null;
+  let initTimer = null;
+  let noticeTimer = null;
+  let noticeAutoHideMs = null;
+  const NOTICE_AUTO_HIDE_MS = 3500;
+  let snapshotSeq = 0;
+  let detailSeq = 0;
+  let noticeSeq = 0;
+  let runtimeRefreshInFlight = 0;
+  let hasReceivedToolResult = false;
+  let hasReceivedToolInput = false;
+  let lastMainSignature = null;
+
+  const state = {
+    surface: params.get("surface") === "tasks" ? "tasks" : "console",
+    lang: params.get("lang") === "zh" ? "zh" : "en",
+    tab: "config",
+    tasksTab: "tasks",
+    filter: "all",
+    search: "",
+    pinnedSessionId: null,
+    snapshot: null,
+    selectedJobId: null,
+    detail: null,
+    detailTab: "findings",
+    selectedFindings: new Set(),
+    confirmCancelId: null,
+    analyticsRange: "30d",
+    analyticsWorkspace: "",
+    wsSortCol: "tokens",
+    wsSortDir: "desc"
+  };
+
+  const t = (key, ...args) => {
+    const dict = I18N[state.lang] || I18N.en;
+    const val = dict[key] ?? I18N.en[key] ?? key;
+    return typeof val === "function" ? val(...args) : val;
+  };
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function clearNoticeTimer() {
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
+  }
+
+  function scheduleNoticeAutoHide(delayMs) {
+    clearNoticeTimer();
+    if (Number.isFinite(delayMs) && delayMs > 0) {
+      noticeTimer = setTimeout(() => {
+        noticeTimer = null;
+        showNotice("");
+      }, delayMs);
+    }
+  }
+
+  function showNotice(text, options = false) {
+    const el = document.getElementById("notice");
+    clearNoticeTimer();
+    noticeSeq += 1;
+    if (!text) {
+      noticeAutoHideMs = null;
+      el.innerHTML = "";
+      el.classList.remove("error");
+      el.classList.add("hidden");
+      return noticeSeq;
+    }
+    const opts = typeof options === "object" && options !== null ? options : { isError: Boolean(options) };
+    const isError = Boolean(opts.isError);
+    const autoHideMs = opts.autoHideMs !== undefined ? opts.autoHideMs : (isError ? null : NOTICE_AUTO_HIDE_MS);
+    noticeAutoHideMs = autoHideMs;
+    el.innerHTML = `<span class="notice-text">${esc(text)}</span><button type="button" class="notice-close" data-dismiss-notice aria-label="${esc(t("dismiss"))}" title="${esc(t("dismiss"))}">&times;</button>`;
+    el.classList.toggle("error", isError);
+    el.classList.remove("hidden");
+    scheduleNoticeAutoHide(autoHideMs);
+    return noticeSeq;
+  }
+
+  function formatDuration(ms) {
+    if (!Number.isFinite(ms) || ms < 0) { return "—"; }
+    const s = Math.round(ms / 1000);
+    if (s < 60) { return `${s}s`; }
+    const m = Math.floor(s / 60);
+    if (m < 60) { return `${m}m ${s % 60}s`; }
+    return `${Math.floor(m / 60)}h ${m % 60}m`;
+  }
+
+  function formatTokens(n) {
+    if (!Number.isFinite(n) || n <= 0) { return "—"; }
+    if (n >= 1_000_000) { return `${(n / 1_000_000).toFixed(2)}M`; }
+    if (n >= 1_000) { return `${(n / 1_000).toFixed(1)}k`; }
+    return String(n);
+  }
+
+  function formatResetEta(epochSec) {
+    if (!Number.isFinite(epochSec)) { return ""; }
+    const diffSec = Math.max(0, Math.round(epochSec - Date.now() / 1000));
+    if (diffSec < 60) { return t("resetsSoon"); }
+    const mins = Math.floor(diffSec / 60);
+    const span = mins < 60 ? `${mins}m` : mins < 1440 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h`;
+    return state.lang === "zh" ? `${span} ${t("resetsIn")}` : `${t("resetsIn")} ${span}`;
+  }
+
+  function formatRelTime(iso) {
+    const ts = Date.parse(iso ?? "");
+    if (!Number.isFinite(ts)) { return ""; }
+    const diff = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    if (state.lang === "zh") {
+      if (diff < 60) { return `${diff}秒前`; }
+      if (diff < 3600) { return `${Math.floor(diff / 60)}分钟前`; }
+      if (diff < 86400) { return `${Math.floor(diff / 3600)}小时前`; }
+      return new Date(ts).toLocaleDateString();
+    }
+    if (diff < 60) { return `${diff}s ago`; }
+    if (diff < 3600) { return `${Math.floor(diff / 60)}m ago`; }
+    if (diff < 86400) { return `${Math.floor(diff / 3600)}h ago`; }
+    return new Date(ts).toLocaleDateString();
+  }
+
+  function post(message) { parentWin.postMessage({ jsonrpc: "2.0", ...message }, parentOrigin); }
+
+  function rpcRequest(method, paramsObj) {
+    const id = nextRpcId++;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => { pending.delete(id); reject(new Error(t("errTimeout"))); }, 20000);
+      pending.set(id, { resolve, reject, timeout });
+      post({ id, method, params: paramsObj });
+    });
+  }
+
+  function formatPhaseLabel(phase) {
+    const key = String(phase || "").toLowerCase();
+    const map = {
+      starting: "phaseStarting",
+      investigating: "phaseInvestigating",
+      editing: "phaseEditing",
+      reviewing: "phaseReviewing",
+      finalizing: "phaseFinalizing",
+      running: "phaseRunning",
+      queued: "phaseQueued"
+    };
+    return map[key] ? t(map[key]) : (phase || t("statusRunning"));
+  }
+
+  function formatStatusLabel(status) {
+    const key = String(status || "").toLowerCase();
+    const map = {
+      completed: "statusDone",
+      cancelled: "statusCancelled",
+      failed: "statusFailed",
+      running: "statusRunning",
+      queued: "statusQueued"
+    };
+    return map[key] ? t(map[key]) : (status || t("unknown"));
+  }
+
+  function formatAuthLabel(auth) {
+    if (!auth || typeof auth !== "object") {
+      return t("unknown");
+    }
+    if (auth.mode === "unauthenticated") { return t("authUnauth"); }
+    if (auth.mode === "unavailable") { return t("authMissing"); }
+    if (auth.mode === "error") { return t("authError"); }
+    return auth.label || t("unknown");
+  }
+
+  function formatAuthDetail(auth) {
+    if (!auth || typeof auth !== "object") {
+      return "";
+    }
+    const provider = auth.providerLabel || "OpenAI";
+    if (auth.mode === "chatgpt") { return t("authDetailChatgpt", auth.workspaceName); }
+    if (auth.mode === "api_key") { return t("authDetailApiKey", provider, auth.baseUrlHost); }
+    if (auth.mode === "custom_provider") { return t("authDetailCustom", provider, auth.baseUrlHost); }
+    if (auth.mode === "unauthenticated") { return t("authHintUnauth"); }
+    return auth.detail || "";
+  }
+
+  function formatActionMessage(action) {
+    if (!action || typeof action !== "object") {
+      return "";
+    }
+    const p = action.messageParams || {};
+    switch (action.messageKey) {
+      case "jobCancelled": return t("actJobCancelled", p.jobId || "");
+      case "jobAlreadyTerminal": return t("actJobAlreadyTerminal", p.jobId || "", formatStatusLabel(p.status));
+      case "jobNotFound": return t("actJobNotFound", p.jobId || "");
+      case "jobCancelBrokerFailed": return t("actJobCancelBrokerFailed", p.jobId || "", p.reason || "");
+      case "jobCancelFailed": return t("actJobCancelFailed", p.jobId || "", p.reason || "");
+      case "jobCancelStillRunning": return t("actJobCancelStillRunning", p.jobId || "");
+      case "brokerNone": return t("actBrokerNone");
+      case "brokerStopped": return t("actBrokerStopped", p.workspace || "");
+      case "brokerCleanedStale": return t("actBrokerCleanedStale", p.workspace || "");
+      default: return action.message || "";
+    }
+  }
+
+  async function callTool(name, args = {}) {
+    if (IS_DEMO) { return handleDemoTool(name, args); }
+    const result = await rpcRequest("tools/call", { name, arguments: args });
+    if (result?.isError) {
+      const err = new Error(result?.content?.[0]?.text || t("errToolFailed"));
+      if (result.structuredContent) {
+        err.structuredContent = result.structuredContent;
+      }
+      throw err;
+    }
+    if (result?.structuredContent) { return result.structuredContent; }
+    try { return JSON.parse(result?.content?.[0]?.text || "{}"); } catch { return {}; }
+  }
+
+  async function sendToConversation(text) {
+    if (IS_DEMO) { showNotice(`Demo: ${t("msgSent")}`); return; }
+    if (hostCapabilities?.message) {
+      await rpcRequest("ui/message", { role: "user", content: [{ type: "text", text }] });
+      showNotice(t("msgSent"));
+      return;
+    }
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      showNotice(t("msgCopied"));
+      return;
+    }
+    showNotice(t("msgCopyUnsupported"), true);
+  }
+
+  function applyHostContext(ctx) {
+    const root = document.documentElement;
+    if (ctx?.theme === "dark" || ctx?.theme === "light") { root.dataset.theme = ctx.theme; }
+    for (const [k, v] of Object.entries(ctx?.styles?.variables ?? {})) {
+      if (k.startsWith("--")) {
+        if (typeof v === "string") { root.style.setProperty(k, v); }
+        else if (v === null) { root.style.removeProperty(k); }
+      }
+    }
+  }
+
+  function getScopeKey() {
+    const sid = state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot?.activeSessionId || "") : "";
+    return `${state.surface}:${sid}`;
+  }
+
+  function clearSelectedJob() {
+    detailSeq += 1;
+    state.selectedJobId = null;
+    state.detail = null;
+    state.selectedFindings = new Set();
+    state.confirmCancelId = null;
+  }
+
+  function applySnapshot(data) {
+    if (!data) {
+      return false;
+    }
+    const prevSurface = state.surface;
+    const prevSessionId = prevSurface === "tasks" ? (state.pinnedSessionId || state.snapshot?.activeSessionId || null) : null;
+    const nextSurface = data.surface === "tasks" || data.surface === "console" ? data.surface : prevSurface;
+    const nextSessionId = nextSurface === "tasks" ? (data.activeSessionId || null) : null;
+    const scopeChanged = prevSurface !== nextSurface || (nextSurface === "tasks" && prevSessionId !== nextSessionId);
+
+    state.snapshot = data;
+    state.surface = nextSurface;
+    if (nextSurface === "tasks") {
+      state.pinnedSessionId = data.sessionMode === "pinned" && data.activeSessionId ? data.activeSessionId : null;
+    } else {
+      state.pinnedSessionId = null;
+    }
+    const detailSessionId = state.detail?.job?.sessionId ?? null;
+    const detailMismatched =
+      nextSurface === "tasks" &&
+      Boolean(state.detail?.job) &&
+      (!nextSessionId || !detailSessionId || detailSessionId !== nextSessionId);
+    if (scopeChanged || detailMismatched) {
+      clearSelectedJob();
+    }
+    if (data.pluginConfig?.language === "zh" || data.pluginConfig?.language === "en") {
+      state.lang = data.pluginConfig.language;
+      document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+    }
+    if (data.initialTab && state.surface === "console" && ["config", "analytics", "runtime"].includes(data.initialTab)) {
+      if (state.tab !== data.initialTab) {
+        clearSelectedJob();
+      }
+      state.tab = data.initialTab;
+    }
+    return scopeChanged;
+  }
+
+  function applyActionSnapshot(snapshot, reqScope) {
+    if (!snapshot || getScopeKey() !== reqScope) {
+      return false;
+    }
+    snapshotSeq += 1;
+    applySnapshot(snapshot);
+    return true;
+  }
+
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    if (IS_DEMO) {
+      return;
+    }
+    const activeCount =
+      state.surface === "console" && Number.isFinite(state.snapshot?.analytics?.activeJobs)
+        ? state.snapshot.analytics.activeJobs
+        : (state.snapshot?.jobs || []).filter((j) => j.status === "running" || j.status === "queued").length;
+    pollTimer = setTimeout(async () => {
+      try {
+        if (runtimeRefreshInFlight > 0) {
+          schedulePoll();
+          return;
+        }
+        const pollScope = getScopeKey();
+        const detailJobId = state.selectedJobId;
+        const shouldRefreshDetail = Boolean(
+          detailJobId &&
+            (state.detail?.job?.alive || state.detail?.job?.status === "running" || state.detail?.job?.status === "queued")
+        );
+        const applied = await refreshSnapshot(false, { skipMainRender: shouldRefreshDetail, preserveConfigForm: true, isPoll: true });
+        if (applied && shouldRefreshDetail && state.selectedJobId === detailJobId && getScopeKey() === pollScope) {
+          await loadJobDetail(detailJobId, true);
+        }
+      } catch {}
+      schedulePoll();
+    }, activeCount > 0 ? 1800 : 8000);
+  }
+
+  async function refreshSnapshot(refreshRuntime = false, options = {}) {
+    if (options.isPoll && runtimeRefreshInFlight > 0) {
+      return false;
+    }
+    if (refreshRuntime) {
+      clearTimeout(pollTimer);
+      runtimeRefreshInFlight += 1;
+    }
+    const reqSeq = ++snapshotSeq;
+    const reqSurface = options.surface ?? state.surface;
+    const reqSid = reqSurface === "tasks" ? (state.pinnedSessionId || state.snapshot?.activeSessionId || undefined) : undefined;
+    const ws = options.workspaceRoot ?? state.snapshot?.selectedWorkspace ?? undefined;
+    try {
+      const data = await callTool("codex_panel_snapshot", {
+        surface: reqSurface,
+        session_id: reqSid,
+        workspace_root: ws,
+        refresh_runtime: refreshRuntime
+      });
+      if (reqSeq !== snapshotSeq) {
+        return false;
+      }
+      if (options.isInitFallback && (hasReceivedToolResult || hasReceivedToolInput)) {
+        return false;
+      }
+      if (reqSurface !== state.surface) {
+        return false;
+      }
+      const curSid = state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot?.activeSessionId || undefined) : undefined;
+      if (reqSurface === "tasks" && reqSid !== curSid) {
+        return false;
+      }
+      const scopeChanged = applySnapshot(data);
+      if (options.skipMainRender && !scopeChanged) {
+        renderHeader();
+      } else {
+        renderAll({ preserveConfigForm: Boolean(options.preserveConfigForm) && !scopeChanged, isPoll: Boolean(options.isPoll) && !scopeChanged });
+      }
+      return true;
+    } finally {
+      if (refreshRuntime) {
+        runtimeRefreshInFlight = Math.max(0, runtimeRefreshInFlight - 1);
+        schedulePoll();
+      }
+    }
+  }
+
+  function resolveDefaultDetailTab(detail) {
+    if (detail?.findings?.length > 0) {
+      return "findings";
+    }
+    if (detail?.rendered || detail?.reviewSummary) {
+      return "output";
+    }
+    if (detail?.logText) {
+      return "log";
+    }
+    if (detail?.prompt) {
+      return "prompt";
+    }
+    return "output";
+  }
+
+  async function loadJobDetail(jobId, preserveSelection = false) {
+    const reqSeq = ++detailSeq;
+    const reqScope = getScopeKey();
+    const knownJob =
+      (state.snapshot?.jobs || []).find((j) => j.id === jobId) ||
+      (state.detail?.job?.id === jobId ? state.detail.job : null);
+    const sid = state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot?.activeSessionId || undefined) : undefined;
+    const args = {
+      job_id: jobId,
+      surface: state.surface,
+      ...(sid ? { session_id: sid } : {})
+    };
+    if (knownJob?.workspaceRoot && (state.surface === "console" || knownJob.workspaceRoot === state.snapshot?.selectedWorkspace)) {
+      args.workspace_root = knownJob.workspaceRoot;
+    }
+    const detail = await callTool("codex_panel_job_detail", args);
+    if (reqSeq !== detailSeq || getScopeKey() !== reqScope) {
+      return false;
+    }
+    if (state.surface === "tasks") {
+      const curSid = state.pinnedSessionId || state.snapshot?.activeSessionId || null;
+      if (!curSid || detail?.job?.sessionId !== curSid) {
+        return false;
+      }
+    }
+    state.selectedJobId = jobId;
+    state.detail = detail;
+    if (!preserveSelection) {
+      state.selectedFindings = new Set((detail.findings || []).map((f) => f.index));
+      state.detailTab = resolveDefaultDetailTab(detail);
+    }
+    renderMain();
+    return true;
+  }
+
+  function statusBadge(job) {
+    if (job.status === "running" || job.status === "queued") { return `<span class="badge info">${esc(formatPhaseLabel(job.phase || job.status))}</span>`; }
+    if (job.status === "completed") {
+      if (job.executionMode === "stop-gate") {
+        return job.blocked ? `<span class="badge danger">${t("statusGateBlocked")}</span>` : `<span class="badge ok">${t("statusGateApproved")}</span>`;
+      }
+      return `<span class="badge ok">${t("statusDone")}</span>`;
+    }
+    if (job.status === "cancelled") { return `<span class="badge warn">${t("statusCancelled")}</span>`; }
+    return `<span class="badge danger">${t("statusFailed")}</span>`;
+  }
+
+  function modeBadge(mode) {
+    if (mode === "background") { return `<span class="badge">${t("modeBg")}</span>`; }
+    if (mode === "stop-gate") { return `<span class="badge warn">${t("modeGate")}</span>`; }
+    return `<span class="badge">${t("modeFg")}</span>`;
+  }
+
+  function renderHeader() {
+    const snap = state.snapshot;
+    const isTasks = state.surface === "tasks";
+    document.getElementById("brand-title").textContent = isTasks ? t("brandTasks") : t("brandConsole");
+    document.getElementById("topbar-controls").classList.toggle("hidden", isTasks);
+    document.getElementById("btn-refresh").textContent = t("refresh");
+
+    const tabsEl = document.getElementById("console-tabs");
+    const tasksTabsEl = document.getElementById("tasks-tabs");
+    tabsEl.classList.toggle("hidden", isTasks);
+    tasksTabsEl.classList.toggle("hidden", !isTasks);
+    if (!isTasks) {
+      tabsEl.querySelector('[data-tab="config"]').textContent = t("tabConfig");
+      tabsEl.querySelector('[data-tab="analytics"]').textContent = t("tabAnalytics");
+      tabsEl.querySelector('[data-tab="runtime"]').textContent = t("tabRuntime");
+    } else {
+      tasksTabsEl.querySelector('[data-tasks-tab="tasks"]').textContent = t("tabTasks");
+      tasksTabsEl.querySelector('[data-tasks-tab="workspace"]').textContent = t("tabWorkspace");
+    }
+
+    if (!snap) {
+      document.getElementById("auth-badge").textContent = t("connecting");
+      return;
+    }
+
+    const auth = snap.runtime?.auth || {};
+    const authEl = document.getElementById("auth-badge");
+    authEl.textContent = formatAuthLabel(auth);
+    authEl.className = `badge ${auth.loggedIn ? (auth.mode === "chatgpt" ? "ok" : "info") : "danger"}`;
+
+    const qEl = document.getElementById("quota-strip");
+    if (isTasks) {
+      qEl.innerHTML = "";
+      qEl.classList.add("hidden");
+      return;
+    }
+    const quota = snap.runtime?.quota || {};
+    if (quota.supported && Array.isArray(quota.windows) && quota.windows.length > 0) {
+      qEl.classList.remove("hidden");
+      qEl.innerHTML = quota.windows.map((w) => {
+        const cls = w.usedPercent >= 90 ? "crit" : w.usedPercent >= 70 ? "high" : w.usedPercent >= 40 ? "mid" : "";
+        const leftText = state.lang === "zh" ? `${t("leftPct")} ${w.remainingPercent}%` : `${w.remainingPercent}% ${t("leftPct")}`;
+        return `<div class="quota-pill" title="${esc(formatResetEta(w.resetsAt))}">
+          <strong>${esc(w.label)}</strong>
+          <div class="quota-bar"><div class="quota-fill ${cls}" style="width:${w.usedPercent}%"></div></div>
+          <span>${leftText}</span>
+          <span class="muted">${esc(formatResetEta(w.resetsAt))}</span>
+        </div>`;
+      }).join("");
+    } else if (auth.mode === "unauthenticated" || auth.mode === "unavailable" || quota.error) {
+      qEl.classList.remove("hidden");
+      const note = quota.error || (auth.mode === "unavailable" ? t("codexMissingNote") : t("unauthQuotaNote"));
+      qEl.innerHTML = `<span class="muted">${esc(note)}</span>`;
+    } else {
+      qEl.innerHTML = "";
+      qEl.classList.add("hidden");
+    }
+  }
+
+  function buildJobDetailMetaHtml(job) {
+    return `<span class="mono">${esc(job.id)}</span>
+      <span>${t("project")}: ${esc(job.workspaceName)}</span>
+      <span>${t("model")}: ${esc(job.model || t("codexDefault"))}${job.reasoningEffort ? ` · ${esc(job.reasoningEffort)}` : ""}</span>
+      <span>${t("duration")}: ${esc(formatDuration(job.durationMs))}</span>
+      ${job.tokenUsage?.totalTokens ? `<span>Tokens: ${esc(formatTokens(job.tokenUsage.totalTokens))}</span>` : ""}`;
+  }
+
+  function getJobDetailPreText(detail, tab) {
+    if (tab === "output") {
+      return detail.rendered || detail.reviewSummary || t("noOutput");
+    }
+    if (tab === "prompt") {
+      return detail.prompt || t("noPrompt");
+    }
+    return detail.logText || t("noLogs");
+  }
+
+  function buildJobDetailLayoutKey(detail) {
+    const job = detail.job;
+    const isLive = job.status === "running" || job.status === "queued";
+    const findingsCount = (detail.findings || []).length;
+    return [
+      job.id,
+      state.detailTab,
+      state.lang,
+      isLive ? "1" : "0",
+      findingsCount,
+      detail.rendered ? "1" : "0",
+      detail.prompt ? "1" : "0",
+      job.executionMode || "",
+      state.confirmCancelId === job.id ? "1" : "0"
+    ].join("|");
+  }
+
+  function renderJobDetail() {
+    const d = state.detail;
+    const job = d.job;
+    const findings = d.findings || [];
+    const canMsg = Boolean(IS_DEMO || hostCapabilities?.message);
+    const selectedCount = state.selectedFindings.size;
+    const findingsHtml = findings.length > 0
+      ? `<div class="card-head">
+          <div class="muted" data-findings-count>${t("findingsCount", findings.length, selectedCount)}</div>
+          <div class="controls">
+            <button type="button" data-action="select-all-findings">${t("selectAll")}</button>
+            <button type="button" data-action="clear-findings">${t("clear")}</button>
+            <button type="button" class="primary" data-action="send-findings" ${selectedCount === 0 ? "disabled" : ""}>
+              ${canMsg ? t("sendFindings") : t("copyFindings")}
+            </button>
+          </div>
+        </div>
+        ${findings.map((f) => {
+          const loc = f.file ? `${f.file}${f.lineStart ? `:${f.lineStart}${f.lineEnd && f.lineEnd !== f.lineStart ? `-${f.lineEnd}` : ""}` : ""}` : "";
+          return `<label class="finding">
+            <input type="checkbox" data-finding-idx="${f.index}" ${state.selectedFindings.has(f.index) ? "checked" : ""}>
+            <div class="finding-body">
+              <div class="finding-head">
+                <span class="badge sev-${esc(f.severity)}">${esc(f.severity.toUpperCase())}</span>
+                <span>${esc(f.title)}</span>
+                ${loc ? `<span class="mono muted">${esc(loc)}</span>` : ""}
+              </div>
+              <div class="job-summary">${esc(f.body)}</div>
+              ${f.recommendation ? `<div class="muted"><strong>${t("recommendation")}</strong> ${esc(f.recommendation)}</div>` : ""}
+            </div>
+          </label>`;
+        }).join("")}`
+      : `<div class="empty">${t("noFindings")}</div>`;
+
+    const bodyContent = state.detailTab === "findings"
+      ? findingsHtml
+      : `<pre class="pre-box" data-detail-pre="${esc(state.detailTab)}">${esc(getJobDetailPreText(d, state.detailTab))}</pre>`;
+
+    const isLive = job.status === "running" || job.status === "queued";
+    const layoutKey = buildJobDetailLayoutKey(d);
+    return `<div class="card" data-detail-job="${esc(job.id)}" data-detail-tab="${esc(state.detailTab)}" data-detail-layout="${esc(layoutKey)}">
+      <div class="card-head">
+        <div class="controls">
+          <button type="button" data-action="back-list">${t("back")}</button>
+          <span class="card-title">${esc(job.title)}</span>
+          <span data-detail-badges>${statusBadge(job)} ${modeBadge(job.executionMode)}</span>
+        </div>
+        <div class="controls">
+          ${isLive ? `<button type="button" class="danger" data-action="cancel-job" data-job-id="${esc(job.id)}">${state.confirmCancelId === job.id ? t("confirmCancel") : t("cancelJob")}</button>` : ""}
+          ${job.executionMode !== "foreground" && !findings.length && d.rendered ? `<button type="button" class="primary" data-action="send-report">${canMsg ? t("sendReport") : t("copyReport")}</button>` : ""}
+        </div>
+      </div>
+      <div class="job-meta" data-detail-meta>${buildJobDetailMetaHtml(job)}</div>
+      <div class="subtabs">
+        ${findings.length > 0 ? `<button type="button" class="chip ${state.detailTab === "findings" ? "active" : ""}" data-detail-tab="findings">${t("tabFindings")} (${findings.length})</button>` : ""}
+        ${d.prompt ? `<button type="button" class="chip ${state.detailTab === "prompt" ? "active" : ""}" data-detail-tab="prompt">${t("tabPrompt")}</button>` : ""}
+        <button type="button" class="chip ${state.detailTab === "output" ? "active" : ""}" data-detail-tab="output">${t("tabOutput")}</button>
+        <button type="button" class="chip ${state.detailTab === "log" ? "active" : ""}" data-detail-tab="log">${t("tabLogs")}${d.logTruncated ? ` ${t("logTail")}` : ""}</button>
+      </div>
+      ${bodyContent}
+    </div>`;
+  }
+
+  function buildTasksViewParts() {
+    const jobs = state.snapshot.jobs || [];
+    const liveCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
+    const q = state.search.trim().toLowerCase();
+    const filtered = jobs.filter((j) => {
+      if (state.filter === "live" && j.status !== "running" && j.status !== "queued") { return false; }
+      if (state.filter === "foreground" && j.executionMode !== "foreground") { return false; }
+      if (state.filter === "background" && j.executionMode !== "background") { return false; }
+      if (state.filter === "stop-gate" && j.executionMode !== "stop-gate") { return false; }
+      if (state.filter === "review" && j.jobClass !== "review") { return false; }
+      if (state.filter === "task" && j.jobClass !== "task") { return false; }
+      if (q && !`${j.id} ${j.title} ${j.summary} ${j.workspaceName} ${j.model || ""}`.toLowerCase().includes(q)) { return false; }
+      return true;
+    });
+    const filters = [
+      ["all", `${t("filterAll")} (${jobs.length})`], ["live", `${t("filterLive")} (${liveCount})`],
+      ["foreground", t("filterFg")], ["background", t("filterBg")], ["stop-gate", t("filterGate")], ["review", t("filterReview")], ["task", t("filterTask")]
+    ];
+    const filtersHtml = filters.map(([k, lbl]) => `<button type="button" class="chip ${state.filter === k ? "active" : ""}" aria-pressed="${state.filter === k ? "true" : "false"}" data-filter="${k}">${lbl}</button>`).join("");
+    const listHtml = filtered.length === 0
+      ? `<div class="empty">${t("noJobs")}</div>`
+      : `<div class="job-list">${filtered.map((j) => {
+          const isLive = j.status === "running" || j.status === "queued";
+          return `<div class="job-row ${isLive ? "live" : ""}" role="button" tabindex="0" data-open-job="${esc(j.id)}">
+            <div class="job-head">
+              <div class="job-title">
+                ${isLive ? `<span class="pulse"></span>` : ""}
+                <span>${esc(j.title)}</span>
+                ${statusBadge(j)} ${modeBadge(j.executionMode)}
+                ${typeof j.findingsCount === "number" && j.findingsCount > 0 ? `<span class="badge danger">${esc(t("findingsBadge", j.findingsCount))}</span>` : ""}
+              </div>
+              <div class="muted">${esc(formatDuration(j.durationMs))} · ${esc(formatRelTime(j.updatedAt))}</div>
+            </div>
+            <div class="job-summary">${esc(j.errorMessage || j.summary || "")}</div>
+            <div class="job-meta">
+              <span class="mono">${esc(j.id)}</span>
+              <span>${esc(j.model || t("codexDefault"))}${j.reasoningEffort ? ` · ${esc(j.reasoningEffort)}` : ""}</span>
+              ${j.tokenUsage?.totalTokens ? `<span>${esc(formatTokens(j.tokenUsage.totalTokens))} tok</span>` : ""}
+              ${isLive && j.progressPreview?.length ? `<span>· ${esc(j.progressPreview[j.progressPreview.length - 1])}</span>` : ""}
+            </div>
+          </div>`;
+        }).join("")}</div>`;
+    return { filtersHtml, listHtml };
+  }
+
+  function renderTasksView() {
+    if (state.selectedJobId && state.detail) { return renderJobDetail(); }
+    const { filtersHtml, listHtml } = buildTasksViewParts();
+    return `<div class="card" data-tasks-card="1" data-tasks-lang="${esc(state.lang)}">
+      <div class="card-head">
+        <div class="filters" data-tasks-filters>${filtersHtml}</div>
+        <input type="search" id="job-search" aria-label="${esc(t("searchPlaceholder"))}" placeholder="${esc(t("searchPlaceholder"))}" value="${esc(state.search)}">
+      </div>
+      <div data-tasks-list-body>${listHtml}</div>
+    </div>`;
+  }
+
+  function sourceLabel(src) {
+    return { workspace: t("srcWorkspace"), global: t("srcGlobal"), codex: t("srcCodex"), cli: t("srcCli") }[src] || src;
+  }
+
+  function resolveModelFieldState(currentVal, models) {
+    const val = currentVal || "";
+    const isCustom = Boolean(val && !models.some((m) => m.id === val));
+    return { selectVal: isCustom ? "__custom__" : val, customVal: isCustom ? val : "", isCustom };
+  }
+
+  function renderModelField(prefix, currentVal, models, labelText, inheritText) {
+    const { selectVal, customVal, isCustom } = resolveModelFieldState(currentVal, models);
+    return `<div class="field">
+      <label for="${prefix}-model-select">${labelText}</label>
+      <select id="${prefix}-model-select" data-model-select="${prefix}">
+        <option value="" ${selectVal === "" ? "selected" : ""}>${esc(inheritText)}</option>
+        ${models.map((m) => `<option value="${esc(m.id)}" ${selectVal === m.id ? "selected" : ""}>${esc(m.displayName || m.id)} (${esc(m.id)})</option>`).join("")}
+        <option value="__custom__" ${selectVal === "__custom__" ? "selected" : ""}>${esc(t("customModelOpt"))}</option>
+      </select>
+      <input id="${prefix}-model-custom" type="text" class="${isCustom ? "" : "hidden"}" aria-label="${esc(t("ariaCustomModel"))}" placeholder="${esc(t("customModelPlaceholder"))}" value="${esc(customVal)}">
+    </div>`;
+  }
+
+  function readModelFieldValue(prefix) {
+    const sel = document.getElementById(`${prefix}-model-select`)?.value || "";
+    if (sel === "__custom__") {
+      return document.getElementById(`${prefix}-model-custom`)?.value?.trim() || null;
+    }
+    return sel || null;
+  }
+
+  function isWorkspaceCustomized(ws) {
+    const c = ws?.config || {};
+    return Boolean(c.stopReviewGate || c.defaultModel || c.defaultReasoningEffort);
+  }
+
+  function resolveCurrentWorkspaceInfo(snap) {
+    const workspaces = snap.workspaces || [];
+    return workspaces.find((ws) => ws.workspaceRoot === snap.selectedWorkspace) || {
+      name: (snap.selectedWorkspace || "").split(/[\\/]/).filter(Boolean).pop() || t("unknown"),
+      workspaceRoot: snap.selectedWorkspace || ""
+    };
+  }
+
+  function getActiveConfigPrefix() {
+    if (state.surface === "tasks" && state.tasksTab === "workspace") {
+      return "ws";
+    }
+    if (state.surface === "console" && state.tab === "config") {
+      return "global";
+    }
+    return null;
+  }
+
+  function getSavedConfigForPrefix(prefix, snap) {
+    const pc = snap?.pluginConfig || {};
+    return prefix === "ws" ? (pc.workspace || {}) : (pc.global || {});
+  }
+
+  function buildConfigFormSignature(prefix, snap) {
+    const cfg = getSavedConfigForPrefix(prefix, snap);
+    const models = (snap.runtime?.models || []).map((m) => [m.id, m.displayName || ""]);
+    return JSON.stringify({
+      lang: state.lang,
+      workspace: prefix === "ws" ? (snap.selectedWorkspace || "") : "",
+      workspaceName: prefix === "ws" ? resolveCurrentWorkspaceInfo(snap).name : "",
+      model: cfg.defaultModel || null,
+      effort: cfg.defaultReasoningEffort || null,
+      models
+    });
+  }
+
+  function buildConfigFormAttrs(prefix, snap) {
+    const cfg = getSavedConfigForPrefix(prefix, snap);
+    const modelState = resolveModelFieldState(cfg.defaultModel, snap.runtime?.models || []);
+    const baseEffort = EFFORT_OPTIONS.includes(cfg.defaultReasoningEffort) ? cfg.defaultReasoningEffort : "";
+    const sig = buildConfigFormSignature(prefix, snap);
+    return `data-config-form="${prefix}" data-config-lang="${esc(state.lang)}" data-config-ws="${esc(snap.selectedWorkspace || "")}" data-config-sig="${esc(sig)}" data-base-select="${esc(modelState.selectVal)}" data-base-custom="${esc(modelState.customVal)}" data-base-effort="${esc(baseEffort)}"`;
+  }
+
+  function renderWorkspaceEffectiveBody(snap) {
+    const eff = snap.pluginConfig?.effective || {};
+    const cc = snap.runtime?.codexConfig || {};
+    return `<div class="card-head"><span class="card-title">${t("effectiveTitle")}</span></div>
+      <div class="grid-2">
+        <div class="kpi"><span class="kpi-label">${t("gateLabel")}</span><span class="kpi-val" style="font-size:15px;">${eff.stopReviewGate ? t("enabled") : t("disabled")}</span><span class="muted">${t("perWorkspaceNote")}</span></div>
+        <div class="kpi"><span class="kpi-label">${t("effModel")}</span><span class="kpi-val" style="font-size:15px;">${esc(eff.model || cc.model || t("codexDefault"))}</span><span class="muted">${t("source")}: ${esc(sourceLabel(eff.modelSource))}</span></div>
+        <div class="kpi"><span class="kpi-label">${t("effEffort")}</span><span class="kpi-val" style="font-size:15px;">${esc(eff.reasoningEffort || cc.reasoningEffort || t("codexDefault"))}</span><span class="muted">${t("source")}: ${esc(sourceLabel(eff.reasoningEffortSource))}</span></div>
+        <div class="kpi"><span class="kpi-label">${t("authProvider")}</span><span class="kpi-val" style="font-size:15px;">${esc(formatAuthLabel(snap.runtime?.auth))}</span><span class="muted">${esc(snap.runtime?.auth?.providerLabel || "OpenAI")}</span></div>
+      </div>`;
+  }
+
+  function renderWorkspaceConfigView() {
+    const snap = state.snapshot;
+    const wsCfg = snap.pluginConfig?.workspace || {};
+    const models = snap.runtime?.models || [];
+    const currentWs = resolveCurrentWorkspaceInfo(snap);
+    const effortOpts = (val, inheritLbl) =>
+      `<option value="" ${!val ? "selected" : ""}>${esc(inheritLbl)}</option>` +
+      EFFORT_OPTIONS.map((e) => `<option value="${e}" ${val === e ? "selected" : ""}>${e}</option>`).join("");
+
+    return `<div class="card" ${buildConfigFormAttrs("ws", snap)}>
+      <div class="card-head"><span class="card-title">${t("wsConfigTitle")}</span><span class="badge info">${t("wsBadge")}</span></div>
+      <div class="field">
+        <span class="field-label">${t("currentWorkspace")}</span>
+        <div class="ws-readonly" data-current-workspace="${esc(currentWs.workspaceRoot)}">
+          <div class="ws-readonly-name">${esc(currentWs.name)}</div>
+          ${currentWs.workspaceRoot ? `<div class="ws-readonly-path">${esc(currentWs.workspaceRoot)}</div>` : ""}
+        </div>
+      </div>
+      <div class="switch-row">
+        <div><div><strong>${t("gateTitle")}</strong></div><div class="muted">${t("gateDesc")}</div></div>
+        <button id="toggle-stop-gate" type="button" class="switch" role="switch" aria-label="${esc(t("gateTitle"))}" aria-checked="${wsCfg.stopReviewGate ? "true" : "false"}"></button>
+      </div>
+      ${renderModelField("ws", wsCfg.defaultModel || "", models, t("wsModelLabel"), t("inheritGlobal"))}
+      <div class="field">
+        <label for="ws-effort">${t("wsEffortLabel")}</label>
+        <select id="ws-effort">${effortOpts(wsCfg.defaultReasoningEffort, t("inheritGlobal"))}</select>
+      </div>
+      <div class="controls">
+        <button type="button" class="primary" data-action="save-ws-config">${t("saveWs")}</button>
+        <button type="button" data-action="clear-ws-overrides">${t("clearWs")}</button>
+      </div>
+    </div>
+
+    <div class="card" data-config-panel="ws-effective">${renderWorkspaceEffectiveBody(snap)}</div>`;
+  }
+
+  function renderGlobalOverridesBody(snap) {
+    const customizedWorkspaces = (snap.workspaces || []).filter(isWorkspaceCustomized);
+    return `<div class="card-head">
+        <span class="card-title">${t("overridesTitle")} (${customizedWorkspaces.length})</span>
+        <span class="card-sub-meta">
+          <span class="muted">${t("overridesSub")}</span>
+          <span class="meta-dot" aria-hidden="true">·</span>
+          <span class="card-sub-entry muted"><span>${t("overridesEntryLabel")}</span><span class="path-crumb">${t("overridesEntryPath")}</span></span>
+        </span>
+      </div>
+      ${customizedWorkspaces.length === 0 ? `<div class="empty">${t("noOverrides")}</div>` : `<div class="table-wrap"><table>
+        <thead><tr><th>${t("colWorkspace")}</th><th>${t("colGate")}</th><th>${t("colModelOverride")}</th><th>${t("colEffortOverride")}</th><th></th></tr></thead>
+        <tbody>${customizedWorkspaces.map((ws) => `<tr>
+          <td><div><strong>${esc(ws.name)}</strong></div><div class="mono muted">${esc(ws.workspaceRoot)}</div></td>
+          <td><button type="button" class="switch" role="switch" aria-label="${esc(`${t("gateTitle")} - ${ws.name}`)}" aria-checked="${ws.config?.stopReviewGate ? "true" : "false"}" data-action="toggle-ws-row-gate" data-ws="${esc(ws.workspaceRoot)}"></button></td>
+          <td class="mono">${esc(ws.config?.defaultModel || "—")}</td>
+          <td>${esc(ws.config?.defaultReasoningEffort || "—")}</td>
+          <td><button type="button" data-action="reset-ws-row" data-ws="${esc(ws.workspaceRoot)}">${t("resetDefault")}</button></td>
+        </tr>`).join("")}</tbody>
+      </table></div>`}`;
+  }
+
+  function renderCodexConfigBody(snap) {
+    const cc = snap.runtime?.codexConfig || {};
+    const reviewModelHtml = cc.reviewModel ? `<span class="mono">${esc(cc.reviewModel)}</span>` : `<span class="muted">${esc(t("codexCfgFollowDefault"))}</span>`;
+    return `<div class="card-head"><span class="card-title">${t("codexCfgTitle")}</span><span class="muted">${t("codexCfgSub")}</span></div>
+      <div class="grid-4">
+        <div class="kpi"><span class="kpi-label">${esc(t("codexCfgModel"))}</span><span class="mono">${esc(cc.model || "—")}</span></div>
+        <div class="kpi"><span class="kpi-label">${esc(t("codexCfgReviewModel"))}</span>${reviewModelHtml}</div>
+        <div class="kpi"><span class="kpi-label">${esc(t("codexCfgEffort"))}</span><span class="mono">${esc(cc.reasoningEffort || "—")}</span></div>
+        <div class="kpi"><span class="kpi-label">${esc(t("codexCfgProviderSandbox"))}</span><span class="mono">${esc(cc.modelProvider || "openai")} · ${esc(cc.sandboxMode || t("codexCfgDefaultVal"))}</span></div>
+      </div>`;
+  }
+
+  function renderConfigTab() {
+    const snap = state.snapshot;
+    const gCfg = snap.pluginConfig?.global || {};
+    const models = snap.runtime?.models || [];
+    const effortOpts = (val, inheritLbl) =>
+      `<option value="" ${!val ? "selected" : ""}>${esc(inheritLbl)}</option>` +
+      EFFORT_OPTIONS.map((e) => `<option value="${e}" ${val === e ? "selected" : ""}>${e}</option>`).join("");
+
+    return `<div class="lang-banner">
+      <div>
+        <div class="lang-title">${t("langLabel")}</div>
+        <div class="muted">${t("langDesc")}</div>
+      </div>
+      <div class="seg-group" role="group" aria-label="${esc(t("ariaLanguage"))}">
+        <button type="button" class="seg-btn ${state.lang === "en" ? "active" : ""}" aria-pressed="${state.lang === "en" ? "true" : "false"}" data-action="set-lang" data-lang="en">${t("langEn")}</button>
+        <button type="button" class="seg-btn ${state.lang === "zh" ? "active" : ""}" aria-pressed="${state.lang === "zh" ? "true" : "false"}" data-action="set-lang" data-lang="zh">${t("langZh")}</button>
+      </div>
+    </div>
+
+    <div class="card" ${buildConfigFormAttrs("global", snap)}>
+      <div class="card-head"><span class="card-title">${t("globalTitle")}</span><span class="badge">${t("globalBadge")}</span></div>
+      <div class="grid-2">
+        ${renderModelField("global", gCfg.defaultModel || "", models, t("globalModelLabel"), t("inheritCodex"))}
+        <div class="field">
+          <label for="global-effort">${t("globalEffortLabel")}</label>
+          <select id="global-effort">${effortOpts(gCfg.defaultReasoningEffort, t("inheritCodex"))}</select>
+        </div>
+      </div>
+      <div class="muted">${t("apiEffortHint")}</div>
+      <div class="controls">
+        <button type="button" class="primary" data-action="save-global-config">${t("saveGlobal")}</button>
+        <button type="button" data-action="clear-global-config">${t("resetGlobal")}</button>
+      </div>
+    </div>
+
+    <div class="card" data-config-panel="global-overrides">${renderGlobalOverridesBody(snap)}</div>
+
+    <div class="card" data-config-panel="global-codex-cfg">${renderCodexConfigBody(snap)}</div>`;
+  }
+
+  function toLocalDayKey(ms) {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function addLocalDaysMs(ms, offsetDays = 0) {
+    const d = new Date(ms);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + offsetDays).getTime();
+  }
+
+  function diffLocalCalendarDays(startMs, endMs) {
+    const s = new Date(startMs);
+    const e = new Date(endMs);
+    const utcS = Date.UTC(s.getFullYear(), s.getMonth(), s.getDate());
+    const utcE = Date.UTC(e.getFullYear(), e.getMonth(), e.getDate());
+    return Math.round((utcE - utcS) / 86_400_000);
+  }
+
+  function resolveRecordWorkspaceKey(r) {
+    return r.workspaceKey || r.workspaceRoot || r.workspaceName || "unknown";
+  }
+
+  function buildTipPayload(obj) {
+    return esc(JSON.stringify(obj));
+  }
+
+  function summarizeRecordList(list) {
+    let completed = 0, failed = 0, durSum = 0, durCnt = 0;
+    let totalTokens = 0, inputTokens = 0, cachedInputTokens = 0, outputTokens = 0, tokJobs = 0, ioTrackedJobs = 0;
+    let findings = 0, gateTotal = 0, gateBlocked = 0;
+    for (const r of list) {
+      if (r.status === "completed") { completed += 1; }
+      else if (r.status === "failed") { failed += 1; }
+      if (Number.isFinite(r.durationMs) && r.durationMs >= 0) { durSum += r.durationMs; durCnt += 1; }
+      if (r.totalTokens > 0) {
+        totalTokens += r.totalTokens;
+        inputTokens += r.inputTokens || 0;
+        cachedInputTokens += r.cachedInputTokens || 0;
+        outputTokens += r.outputTokens || 0;
+        tokJobs += 1;
+        if ((r.inputTokens || 0) > 0 || (r.outputTokens || 0) > 0) { ioTrackedJobs += 1; }
+      }
+      findings += r.findings || 0;
+      if (r.category === "stop-gate" && r.status === "completed") {
+        gateTotal += 1;
+        if (r.blocked) { gateBlocked += 1; }
+      }
+    }
+    const settled = completed + failed;
+    return {
+      count: list.length,
+      completed,
+      failed,
+      successRate: settled > 0 ? Math.round((completed / settled) * 100) : null,
+      avgDurationMs: durCnt > 0 ? Math.round(durSum / durCnt) : null,
+      totalTokens,
+      inputTokens,
+      cachedInputTokens,
+      outputTokens,
+      cacheHitRate: inputTokens > 0 ? Math.min(100, Math.round((cachedInputTokens / inputTokens) * 100)) : null,
+      tokenTrackedJobs: tokJobs,
+      ioTrackedJobs,
+      avgTokens: tokJobs > 0 ? Math.round(totalTokens / tokJobs) : null,
+      findings,
+      gateTotal,
+      gateBlocked,
+      gateBlockRate: gateTotal > 0 ? Math.round((gateBlocked / gateTotal) * 100) : null
+    };
+  }
+
+  function computeAnalyticsViewModel(rootAnalytics) {
+    const nowMs = Number.isFinite(rootAnalytics?.nowMs) ? rootAnalytics.nowMs : Date.now();
+    const allRecords = Array.isArray(rootAnalytics?.records) ? rootAnalytics.records : [];
+    const todayMs = addLocalDaysMs(nowMs, 0);
+    const rangeDaysMap = { "7d": 7, "30d": 30, "90d": 90 };
+    const fixedDays = rangeDaysMap[state.analyticsRange] || null;
+    const rangeStartMs = fixedDays ? addLocalDaysMs(todayMs, -(fixedDays - 1)) : null;
+
+    const timeRecords = rangeStartMs !== null
+      ? allRecords.filter((r) => Number.isFinite(r.ts) && r.ts >= rangeStartMs)
+      : allRecords;
+
+    const wsOptionsMap = new Map();
+    for (const r of allRecords) {
+      const k = resolveRecordWorkspaceKey(r);
+      if (!wsOptionsMap.has(k)) { wsOptionsMap.set(k, r.workspaceName || r.workspaceRoot || k); }
+    }
+    const wsOptions = [...wsOptionsMap.entries()].map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name));
+    if (state.analyticsWorkspace && !wsOptionsMap.has(state.analyticsWorkspace)) {
+      state.analyticsWorkspace = "";
+    }
+
+    const filteredRecords = state.analyticsWorkspace
+      ? timeRecords.filter((r) => resolveRecordWorkspaceKey(r) === state.analyticsWorkspace)
+      : timeRecords;
+
+    let spanStartMs = rangeStartMs;
+    if (spanStartMs === null) {
+      let minTs = Infinity;
+      for (const r of filteredRecords) {
+        if (Number.isFinite(r.ts) && r.ts < minTs) {
+          minTs = r.ts;
+        }
+      }
+      const effectiveMin = Number.isFinite(minTs) ? minTs : addLocalDaysMs(todayMs, -6);
+      spanStartMs = Math.min(addLocalDaysMs(effectiveMin, 0), todayMs);
+    }
+    const spanDays = Math.max(1, diffLocalCalendarDays(spanStartMs, todayMs) + 1);
+    const spanLabel = `${toLocalDayKey(spanStartMs)} ~ ${toLocalDayKey(todayMs)}`;
+
+    return {
+      nowMs,
+      todayMs,
+      spanStartMs,
+      spanDays,
+      spanLabel,
+      wsOptions,
+      wsScopeRecords: timeRecords,
+      filteredRecords,
+      summary: summarizeRecordList(filteredRecords),
+      byCategory: {
+        task: summarizeRecordList(filteredRecords.filter((r) => r.category === "task")),
+        review: summarizeRecordList(filteredRecords.filter((r) => r.category === "review")),
+        "stop-gate": summarizeRecordList(filteredRecords.filter((r) => r.category === "stop-gate"))
+      }
+    };
+  }
+
+  function renderCategoryTableCard(vm) {
+    const rows = [
+      { key: "task", cls: "task", label: t("catTask"), data: vm.byCategory.task },
+      { key: "review", cls: "review", label: t("catReview"), data: vm.byCategory.review },
+      { key: "stop-gate", cls: "gate", label: t("catGate"), data: vm.byCategory["stop-gate"] }
+    ];
+    const totJobs = rows.reduce((s, r) => s + r.data.count, 0);
+    const totTok = rows.reduce((s, r) => s + r.data.totalTokens, 0);
+    return `<div class="analytics-card">
+      <div class="card-head">
+        <span class="card-title">${t("catSectionTitle")}</span>
+      </div>
+      <div class="table-wrap"><table class="data-table">
+        <colgroup><col style="width:15%"><col style="width:22%"><col style="width:22%"><col style="width:13%"><col style="width:13%"><col style="width:15%"></colgroup>
+        <thead>
+          <tr>
+            <th>${t("colMode")}</th>
+            <th>${t("colJobsShare")}</th>
+            <th>${t("colTokShare")}</th>
+            <th class="num">${t("colAvgTok")}</th>
+            <th class="num">${t("colAvgTime")}</th>
+            <th class="num">${t("colOutcome")}</th>
+          </tr>
+        </thead>
+        <tbody>${rows.map((r) => {
+          const d = r.data;
+          const jobPct = totJobs > 0 ? Math.round((d.count / totJobs) * 100) : 0;
+          const tokPct = totTok > 0 ? Math.round((d.totalTokens / totTok) * 100) : 0;
+          const outcome = r.key === "stop-gate"
+            ? (d.gateTotal > 0 ? `${t("blocked")} ${d.gateBlocked}/${d.gateTotal}` : "—")
+            : (d.successRate != null ? `${d.successRate}%` : "—");
+          return `<tr>
+            <td><span class="legend-item"><span class="dot ${r.cls}"></span><strong>${esc(r.label)}</strong></span></td>
+            <td><div class="bar-cell">
+              <div class="bar-cell-val"><strong>${d.count}</strong><span class="bar-pct">${jobPct}%</span></div>
+              <div class="bar-track">${d.count > 0 ? `<div class="bar-fill ${r.cls}" style="width:${Math.max(2, jobPct)}%"></div>` : ""}</div>
+            </div></td>
+            <td><div class="bar-cell">
+              <div class="bar-cell-val"><strong>${esc(formatTokens(d.totalTokens))}</strong><span class="bar-pct">${tokPct}%</span></div>
+              <div class="bar-track">${d.totalTokens > 0 ? `<div class="bar-fill ${r.cls}" style="width:${Math.max(2, tokPct)}%"></div>` : ""}</div>
+            </div></td>
+            <td class="num">${esc(formatTokens(d.avgTokens || 0))}</td>
+            <td class="num">${esc(formatDuration(d.avgDurationMs))}</td>
+            <td class="num">${esc(outcome)}</td>
+          </tr>`;
+        }).join("")}</tbody>
+      </table></div>
+    </div>`;
+  }
+
+  function buildTrendBuckets(vm) {
+    const useWeekly = vm.spanDays > 35;
+    const buckets = [];
+    if (!useWeekly) {
+      const map = new Map();
+      for (let i = 0; i < vm.spanDays; i += 1) {
+        const key = toLocalDayKey(addLocalDaysMs(vm.spanStartMs, i));
+        const item = { key, label: key.slice(5), fullLabel: key, count: 0, taskCnt: 0, revCnt: 0, gateCnt: 0, totalTok: 0, taskTok: 0, revTok: 0, gateTok: 0, durSum: 0, durCnt: 0 };
+        map.set(key, item);
+        buckets.push(item);
+      }
+      for (const r of vm.filteredRecords) {
+        const dayKey = Number.isFinite(r.ts) ? toLocalDayKey(r.ts) : r.date;
+        const b = dayKey ? map.get(dayKey) : null;
+        if (!b) { continue; }
+        b.count += 1;
+        b.totalTok += r.totalTokens || 0;
+        if (r.category === "task") { b.taskCnt += 1; b.taskTok += r.totalTokens || 0; }
+        else if (r.category === "stop-gate") { b.gateCnt += 1; b.gateTok += r.totalTokens || 0; }
+        else { b.revCnt += 1; b.revTok += r.totalTokens || 0; }
+        if (Number.isFinite(r.durationMs)) { b.durSum += r.durationMs; b.durCnt += 1; }
+      }
+      return buckets;
+    }
+    const weekCount = Math.ceil(vm.spanDays / 7);
+    for (let w = 0; w < weekCount; w += 1) {
+      const start = addLocalDaysMs(vm.spanStartMs, w * 7);
+      const end = Math.min(vm.todayMs, addLocalDaysMs(vm.spanStartMs, w * 7 + 6));
+      buckets.push({
+        start, end, key: toLocalDayKey(start), label: toLocalDayKey(start).slice(5),
+        fullLabel: `${toLocalDayKey(start)} ~ ${toLocalDayKey(end)}`,
+        count: 0, taskCnt: 0, revCnt: 0, gateCnt: 0, totalTok: 0, taskTok: 0, revTok: 0, gateTok: 0, durSum: 0, durCnt: 0
+      });
+    }
+    for (const r of vm.filteredRecords) {
+      if (!Number.isFinite(r.ts) || r.ts < vm.spanStartMs) { continue; }
+      const dayOffset = Math.max(0, diffLocalCalendarDays(vm.spanStartMs, r.ts));
+      const idx = Math.min(buckets.length - 1, Math.floor(dayOffset / 7));
+      const b = buckets[idx];
+      if (!b) { continue; }
+      b.count += 1;
+      b.totalTok += r.totalTokens || 0;
+      if (r.category === "task") { b.taskCnt += 1; b.taskTok += r.totalTokens || 0; }
+      else if (r.category === "stop-gate") { b.gateCnt += 1; b.gateTok += r.totalTokens || 0; }
+      else { b.revCnt += 1; b.revTok += r.totalTokens || 0; }
+      if (Number.isFinite(r.durationMs)) { b.durSum += r.durationMs; b.durCnt += 1; }
+    }
+    return buckets;
+  }
+
+  function niceAxisMax(rawMax, isToken) {
+    if (!Number.isFinite(rawMax) || rawMax <= 0) {
+      return 0;
+    }
+    if (!isToken) {
+      if (rawMax <= 1) { return 2; }
+      return Math.ceil((rawMax * 1.12) / 2) * 2;
+    }
+    const target = rawMax * 1.12;
+    const exp = Math.floor(Math.log10(target));
+    const base = Math.pow(10, exp);
+    const norm = target / base;
+    const steps = [1, 2, 2.5, 4, 5, 6, 8, 10];
+    const picked = steps.find((s) => s >= norm) || 10;
+    return Math.round(picked * base);
+  }
+
+  function renderComboTrendCard(vm) {
+    const buckets = buildTrendBuckets(vm);
+    const rawMaxTok = buckets.reduce((m, b) => Math.max(m, b.totalTok), 0);
+    const rawMaxCnt = buckets.reduce((m, b) => Math.max(m, b.count), 0);
+    if (buckets.length === 0 || (rawMaxTok <= 0 && rawMaxCnt <= 0)) {
+      return `<div class="analytics-card"><div class="card-head"><span class="card-title">${t("trendTitle")}</span><span class="muted">${esc(vm.spanLabel)}</span></div><div class="empty">${t("trendEmpty")}</div></div>`;
+    }
+    const axisMaxTok = niceAxisMax(rawMaxTok, true);
+    const axisMaxCnt = niceAxisMax(rawMaxCnt, false);
+    const plotH = 184;
+    const n = buckets.length;
+    const colsCss = `grid-template-columns:repeat(${n}, minmax(0, 1fr))`;
+
+    const colsHtml = buckets.map((b) => {
+      const hPct = axisMaxTok > 0 && b.totalTok > 0 ? Math.max(2.5, (b.totalTok / axisMaxTok) * 100) : 0;
+      const pTask = b.totalTok > 0 ? (b.taskTok / b.totalTok) * 100 : 0;
+      const pRev = b.totalTok > 0 ? (b.revTok / b.totalTok) * 100 : 0;
+      const pGate = b.totalTok > 0 ? (b.gateTok / b.totalTok) * 100 : 0;
+      const avgDur = b.durCnt > 0 ? formatDuration(Math.round(b.durSum / b.durCnt)) : "—";
+      const tip = buildTipPayload({
+        title: b.fullLabel,
+        rows: [
+          [t("colRuns"), `${b.count} (${t("catTask")} ${b.taskCnt} · ${t("catReview")} ${b.revCnt} · ${t("catGate")} ${b.gateCnt})`],
+          [t("colTokens"), formatTokens(b.totalTok)],
+          [t("colAvgTime"), avgDur]
+        ]
+      });
+      return `<div class="combo-col" tabindex="0" aria-label="${esc(`${b.fullLabel}: ${b.count}, ${formatTokens(b.totalTok)}`)}" data-tip="${tip}">
+        ${hPct > 0 ? `<div class="combo-bar-stack" style="height:${hPct.toFixed(1)}%">
+          ${pTask > 0 ? `<div class="combo-seg task" style="height:${pTask.toFixed(1)}%"></div>` : ""}
+          ${pRev > 0 ? `<div class="combo-seg review" style="height:${pRev.toFixed(1)}%"></div>` : ""}
+          ${pGate > 0 ? `<div class="combo-seg gate" style="height:${pGate.toFixed(1)}%"></div>` : ""}
+        </div>` : ""}
+      </div>`;
+    }).join("");
+
+    const points = buckets.map((b, i) => {
+      const x = ((i + 0.5) / n) * 1000;
+      const yPct = axisMaxCnt > 0 ? (b.count / axisMaxCnt) * 100 : 0;
+      const y = plotH - (yPct / 100) * plotH;
+      return { x, y, xPct: ((i + 0.5) / n) * 100, yBottomPct: yPct, count: b.count };
+    });
+    const polylinePoints = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const dotsHtml = points.map((p) =>
+      p.count > 0 ? `<span class="combo-dot" style="left:${p.xPct.toFixed(2)}%;bottom:${p.yBottomPct.toFixed(2)}%"></span>` : ""
+    ).join("");
+    const xLabelIndices = [];
+    if (n <= 7) {
+      for (let i = 0; i < n; i += 1) {
+        xLabelIndices.push(i);
+      }
+    } else {
+      const maxTicks = 6;
+      const step = Math.ceil((n - 1) / (maxTicks - 1));
+      const minTailGap = Math.max(2, Math.ceil(step * 0.6));
+      for (let i = 0; i < n - 1; i += step) {
+        if (n - 1 - i >= minTailGap) {
+          xLabelIndices.push(i);
+        }
+      }
+      xLabelIndices.push(n - 1);
+    }
+    const xLabelsHtml = xLabelIndices.map((i) => {
+      const xPct = ((i + 0.5) / n) * 100;
+      const alignCls = n > 1 && i === 0 ? " align-start" : n > 1 && i === n - 1 ? " align-end" : "";
+      const leftPct = n > 1 && i === 0 ? 0 : n > 1 && i === n - 1 ? 100 : xPct;
+      return `<span class="combo-xlabel${alignCls}" style="left:${leftPct.toFixed(2)}%">${esc(buckets[i].label)}</span>`;
+    }).join("");
+
+    return `<div class="analytics-card">
+      <div class="card-head">
+        <span class="card-title">${t("trendTitle")}</span>
+        <div class="legend-row">
+          <span class="legend-item"><span class="dot task"></span>${t("catTask")}</span>
+          <span class="legend-item"><span class="dot review"></span>${t("catReview")}</span>
+          <span class="legend-item"><span class="dot gate"></span>${t("catGate")}</span>
+          <span class="legend-item"><span class="dot line"></span>${t("trendJobsAxis")}</span>
+        </div>
+      </div>
+      <div class="combo-wrap">
+        <div class="combo-yaxis left">
+          <span class="at-top">${axisMaxTok > 0 ? esc(formatTokens(axisMaxTok)) : "—"}</span>
+          <span class="at-mid">${axisMaxTok > 0 ? esc(formatTokens(Math.round(axisMaxTok / 2))) : ""}</span>
+          <span class="at-bot">0</span>
+        </div>
+        <div class="combo-plot">
+          <div class="combo-gridline" style="top:0"></div>
+          <div class="combo-gridline" style="top:50%"></div>
+          <div class="combo-cols" style="${colsCss}">${colsHtml}</div>
+          <svg class="combo-line-svg" viewBox="0 0 1000 ${plotH}" preserveAspectRatio="none">
+            <polyline fill="none" stroke="var(--chart-line)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" points="${polylinePoints}"></polyline>
+          </svg>
+          ${dotsHtml}
+        </div>
+        <div class="combo-yaxis right">
+          <span class="at-top">${axisMaxCnt}</span>
+          <span class="at-mid">${axisMaxCnt / 2}</span>
+          <span class="at-bot">0</span>
+        </div>
+        <div class="combo-xlabels">${xLabelsHtml}</div>
+      </div>
+    </div>`;
+  }
+
+  function renderWorkspaceTableCard(vm) {
+    const byWsMap = new Map();
+    for (const r of vm.wsScopeRecords) {
+      const key = resolveRecordWorkspaceKey(r);
+      let list = byWsMap.get(key);
+      if (!list) { list = { key, name: r.workspaceName || r.workspaceRoot || key, root: r.workspaceRoot || "", items: [] }; byWsMap.set(key, list); }
+      list.items.push(r);
+    }
+    const rows = [...byWsMap.values()].map((entry) => {
+      const s = summarizeRecordList(entry.items);
+      let taskCnt = 0, revCnt = 0, gateCnt = 0;
+      for (const r of entry.items) {
+        if (r.category === "task") { taskCnt += 1; }
+        else if (r.category === "stop-gate") { gateCnt += 1; }
+        else { revCnt += 1; }
+      }
+      return { ...entry, ...s, taskCnt, revCnt, gateCnt };
+    });
+    const dir = state.wsSortDir === "asc" ? 1 : -1;
+    const valOf = (w, col) => col === "count" ? w.count : col === "avgTokens" ? (w.avgTokens || 0) : col === "avgDurationMs" ? (w.avgDurationMs || 0) : col === "successRate" ? (w.successRate ?? -1) : w.totalTokens;
+    rows.sort((l, r) => (valOf(l, state.wsSortCol) - valOf(r, state.wsSortCol)) * dir || r.count - l.count);
+
+    const totTokAll = rows.reduce((s, w) => s + w.totalTokens, 0);
+    const sortArrow = (col) => (state.wsSortCol === col ? (state.wsSortDir === "asc" ? " ↑" : " ↓") : "");
+    const sortAria = (col) => (state.wsSortCol === col ? (state.wsSortDir === "asc" ? "ascending" : "descending") : "none");
+
+    return `<div class="analytics-card">
+      <div class="card-head">
+        <span class="card-title">${t("wsSectionTitle")} (${rows.length})</span>
+        <span class="muted">${t("wsClickHint")}</span>
+      </div>
+      ${rows.length === 0 ? `<div class="empty">${t("noAnalytics")}</div>` : `<div class="table-wrap"><table class="data-table">
+        <colgroup><col style="width:18%"><col style="width:22%"><col style="width:22%"><col style="width:13%"><col style="width:13%"><col style="width:12%"></colgroup>
+        <thead>
+          <tr>
+            <th>${t("colWorkspace")}</th>
+            <th class="sortable" tabindex="0" role="button" aria-sort="${sortAria("count")}" data-ws-sort-col="count">${t("colComposition")}${sortArrow("count")}</th>
+            <th class="sortable" tabindex="0" role="button" aria-sort="${sortAria("tokens")}" data-ws-sort-col="tokens">${t("colTokShare")}${sortArrow("tokens")}</th>
+            <th class="num sortable" tabindex="0" role="button" aria-sort="${sortAria("avgTokens")}" data-ws-sort-col="avgTokens">${t("colAvgTok")}${sortArrow("avgTokens")}</th>
+            <th class="num sortable" tabindex="0" role="button" aria-sort="${sortAria("avgDurationMs")}" data-ws-sort-col="avgDurationMs">${t("colAvgTime")}${sortArrow("avgDurationMs")}</th>
+            <th class="num sortable" tabindex="0" role="button" aria-sort="${sortAria("successRate")}" data-ws-sort-col="successRate">${t("colSuccess")}${sortArrow("successRate")}</th>
+          </tr>
+        </thead>
+        <tbody>${rows.map((w) => {
+          const pT = w.count > 0 ? (w.taskCnt / w.count) * 100 : 0;
+          const pR = w.count > 0 ? (w.revCnt / w.count) * 100 : 0;
+          const pG = w.count > 0 ? (w.gateCnt / w.count) * 100 : 0;
+          const tokPct = totTokAll > 0 ? Math.round((w.totalTokens / totTokAll) * 100) : 0;
+          const selected = state.analyticsWorkspace === w.key;
+          const mixTip = buildTipPayload({
+            title: w.name,
+            rows: [
+              [t("catTask"), String(w.taskCnt)],
+              [t("catReview"), String(w.revCnt)],
+              [t("catGate"), String(w.gateCnt)]
+            ]
+          });
+          return `<tr class="clickable ${selected ? "selected" : ""}" tabindex="0" aria-selected="${selected ? "true" : "false"}" data-analytics-ws-row="${esc(w.key)}">
+            <td><div class="ws-name-cell" title="${esc(w.root || w.name)}"><span class="ws-name-text">${esc(w.name)}</span></div></td>
+            <td><div class="ws-mix-cell" tabindex="0" data-tip="${mixTip}">
+              <strong class="num">${w.count}</strong>
+              <div class="bar-track">
+                ${pT > 0 ? `<div class="bar-fill task" style="width:${pT.toFixed(1)}%"></div>` : ""}
+                ${pR > 0 ? `<div class="bar-fill review" style="width:${pR.toFixed(1)}%"></div>` : ""}
+                ${pG > 0 ? `<div class="bar-fill gate" style="width:${pG.toFixed(1)}%"></div>` : ""}
+              </div>
+            </div></td>
+            <td><div class="bar-cell">
+              <div class="bar-cell-val"><strong>${esc(formatTokens(w.totalTokens))}</strong><span class="bar-pct">${tokPct}%</span></div>
+              <div class="bar-track">${w.totalTokens > 0 ? `<div class="bar-fill neutral" style="width:${Math.max(2, tokPct)}%"></div>` : ""}</div>
+            </div></td>
+            <td class="num">${esc(formatTokens(w.avgTokens || 0))}</td>
+            <td class="num">${esc(formatDuration(w.avgDurationMs))}</td>
+            <td class="num">${w.successRate != null ? `${w.successRate}%` : "—"}</td>
+          </tr>`;
+        }).join("")}</tbody>
+      </table></div>`}
+    </div>`;
+  }
+
+  function renderAnalyticsTab() {
+    const vm = computeAnalyticsViewModel(state.snapshot.analytics || {});
+    const s = vm.summary;
+    const rangeOpts = [["7d", t("range7d")], ["30d", t("range30d")], ["90d", t("range90d")], ["all", t("rangeAll")]];
+    const avgIn = s.ioTrackedJobs > 0 ? Math.round(s.inputTokens / s.ioTrackedJobs) : 0;
+    const avgOut = s.ioTrackedJobs > 0 ? Math.round(s.outputTokens / s.ioTrackedJobs) : 0;
+
+    return `<div class="analytics-bar">
+      <div class="analytics-filters">
+        <div class="seg-group compact" role="group" aria-label="${esc(t("ariaTimeRange"))}">
+          ${rangeOpts.map(([k, lbl]) => `<button type="button" class="seg-btn ${state.analyticsRange === k ? "active" : ""}" aria-pressed="${state.analyticsRange === k ? "true" : "false"}" data-analytics-range="${k}">${esc(lbl)}</button>`).join("")}
+        </div>
+        <select id="analytics-ws-select" aria-label="${esc(t("colWorkspace"))}">
+          <option value="" ${!state.analyticsWorkspace ? "selected" : ""}>${esc(t("allWorkspaces"))}</option>
+          ${vm.wsOptions.map((ws) => `<option value="${esc(ws.key)}" ${state.analyticsWorkspace === ws.key ? "selected" : ""}>${esc(ws.name)}</option>`).join("")}
+        </select>
+      </div>
+      <span class="muted mono">${esc(vm.spanLabel)}</span>
+    </div>
+
+    <div class="kpi-strip">
+      <div class="kpi-cell">
+        <span class="kpi-label">${t("kpiTotal")}</span>
+        <span class="kpi-val">${s.count}</span>
+        <span class="kpi-sub">${esc(t("kpiCatBreakdown", vm.byCategory.task.count, vm.byCategory.review.count, vm.byCategory["stop-gate"].count))}</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">${t("kpiTokens")}</span>
+        <span class="kpi-val">${esc(formatTokens(s.totalTokens))}</span>
+        <span class="kpi-sub">${esc(t("kpiTrackedOf", s.tokenTrackedJobs, s.count))}${s.cacheHitRate != null ? ` · ${esc(t("kpiCacheHit", s.cacheHitRate))}` : ""}</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">${t("kpiAvgTokTitle")}</span>
+        <span class="kpi-val">${esc(formatTokens(s.avgTokens || 0))}</span>
+        <span class="kpi-sub">${s.ioTrackedJobs > 0 ? esc(t("kpiInOut", formatTokens(avgIn), formatTokens(avgOut))) : "—"}</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">${t("kpiAvgDurTitle")}</span>
+        <span class="kpi-val">${esc(formatDuration(s.avgDurationMs))}</span>
+        <span class="kpi-sub">${s.successRate != null ? esc(t("kpiSuccessShort", s.successRate)) : "—"}${s.gateTotal > 0 ? ` · ${esc(t("kpiGateShort", s.gateBlocked, s.gateTotal))}` : ""}</span>
+      </div>
+    </div>
+
+    ${renderCategoryTableCard(vm)}
+    ${renderComboTrendCard(vm)}
+    ${renderWorkspaceTableCard(vm)}`;
+  }
+
+  function renderRuntimeTab() {
+    const snap = state.snapshot;
+    const env = snap.runtime?.environment || {};
+    const auth = snap.runtime?.auth || {};
+    const brokers = snap.brokers || [];
+    return `<div class="card">
+      <div class="card-head"><span class="card-title">${t("envTitle")}</span><button type="button" data-action="refresh-runtime">${t("recheck")}</button></div>
+      <div class="table-wrap"><table>
+        <tbody>
+          <tr><th>Node.js</th><td>${env.node?.available ? `<span class="badge ok">${t("ready")}</span>` : `<span class="badge danger">${t("missing")}</span>`} <span class="mono">${esc(env.node?.detail || "")}</span></td></tr>
+          <tr><th>Codex CLI</th><td>${env.codex?.available ? `<span class="badge ok">${t("ready")}</span>` : `<span class="badge danger">${t("error")}</span>`} <span class="mono">${esc(env.codex?.detail || "")}</span></td></tr>
+          <tr><th>${t("rowAuth")}</th><td><span class="badge ${auth.loggedIn ? "ok" : "danger"}">${esc(formatAuthLabel(auth))}</span> <span>${esc(formatAuthDetail(auth))}</span></td></tr>
+          <tr><th>${t("rowStateDir")}</th><td class="mono">${esc(snap.stateRoot || "")}</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span class="card-title">${t("brokerTitle")}</span><span class="muted">${t("brokerSub")}</span></div>
+      ${brokers.length === 0 ? `<div class="empty">${t("noBrokers")}</div>` : `<div class="table-wrap"><table>
+        <thead><tr><th>${t("colWorkspace")}</th><th>${t("colResult")}</th><th>PID</th><th></th></tr></thead>
+        <tbody>${brokers.map((b) => `<tr>
+          <td><div><strong>${esc(b.workspaceName)}</strong></div><div class="mono muted">${esc(b.workspaceRoot)}</div></td>
+          <td>${b.alive ? `<span class="badge ok">${t("running")}</span>` : `<span class="badge warn">${t("stale")}</span>`}</td>
+          <td class="mono">${esc(b.pid ?? "—")}</td>
+          <td><button type="button" class="danger" data-action="stop-broker" data-ws="${esc(b.workspaceRoot)}">${b.alive ? t("stopBroker") : t("cleanStale")}</button></td>
+        </tr>`).join("")}</tbody>
+      </table></div>`}
+    </div>`;
+  }
+
+  function patchJobDetailInPlace(container) {
+    if (state.surface !== "tasks" || state.tasksTab === "workspace" || !state.selectedJobId || !state.detail) {
+      return false;
+    }
+    if (state.detailTab !== "log" && state.detailTab !== "output" && state.detailTab !== "prompt") {
+      return false;
+    }
+    const card = container.querySelector("[data-detail-job]");
+    if (!card || card.dataset.detailLayout !== buildJobDetailLayoutKey(state.detail)) {
+      return false;
+    }
+    const pre = card.querySelector("[data-detail-pre]");
+    if (!pre) {
+      return false;
+    }
+
+    const d = state.detail;
+    const job = d.job;
+    const badgesEl = card.querySelector("[data-detail-badges]");
+    if (badgesEl) {
+      const nextBadges = `${statusBadge(job)} ${modeBadge(job.executionMode)}`;
+      if (badgesEl.innerHTML !== nextBadges) {
+        badgesEl.innerHTML = nextBadges;
+      }
+    }
+
+    const metaEl = card.querySelector("[data-detail-meta]");
+    if (metaEl) {
+      const nextMeta = buildJobDetailMetaHtml(job);
+      if (metaEl.innerHTML !== nextMeta) {
+        metaEl.innerHTML = nextMeta;
+      }
+    }
+
+    const logTabBtn = card.querySelector('[data-detail-tab="log"]');
+    if (logTabBtn) {
+      const nextLogTabText = `${t("tabLogs")}${d.logTruncated ? ` ${t("logTail")}` : ""}`;
+      if (logTabBtn.textContent !== nextLogTabText) {
+        logTabBtn.textContent = nextLogTabText;
+      }
+    }
+
+    const nextText = getJobDetailPreText(d, state.detailTab);
+    if (pre.textContent !== nextText) {
+      const prevScrollTop = pre.scrollTop;
+      const prevScrollLeft = pre.scrollLeft;
+      const wasAtBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight <= 24;
+      pre.textContent = nextText;
+      if (state.detailTab === "log" && wasAtBottom) {
+        pre.scrollTop = pre.scrollHeight;
+      } else {
+        pre.scrollTop = prevScrollTop;
+        pre.scrollLeft = prevScrollLeft;
+      }
+    }
+    return true;
+  }
+
+  function captureDetailPreScroll(container) {
+    const card = container.querySelector("[data-detail-job]");
+    const pre = card?.querySelector("[data-detail-pre]");
+    if (!card || !pre) {
+      return null;
+    }
+    return {
+      jobId: card.dataset.detailJob,
+      tab: card.dataset.detailTab,
+      scrollTop: pre.scrollTop,
+      scrollLeft: pre.scrollLeft,
+      wasAtBottom: pre.scrollHeight - pre.scrollTop - pre.clientHeight <= 24
+    };
+  }
+
+  function restoreDetailPreScroll(container, saved) {
+    if (!saved) {
+      return;
+    }
+    const card = container.querySelector("[data-detail-job]");
+    const pre = card?.querySelector("[data-detail-pre]");
+    if (!card || !pre || card.dataset.detailJob !== saved.jobId || card.dataset.detailTab !== saved.tab) {
+      return;
+    }
+    if (saved.tab === "log" && saved.wasAtBottom) {
+      pre.scrollTop = pre.scrollHeight;
+    } else {
+      pre.scrollTop = saved.scrollTop;
+      pre.scrollLeft = saved.scrollLeft;
+    }
+  }
+
+  function isConfigFormBusy(prefix, formCard) {
+    const selEl = formCard.querySelector(`#${prefix}-model-select`);
+    const customEl = formCard.querySelector(`#${prefix}-model-custom`);
+    const effortEl = formCard.querySelector(`#${prefix}-effort`);
+    if (!selEl || !customEl || !effortEl) {
+      return false;
+    }
+    const active = document.activeElement;
+    if (active === selEl || active === customEl || active === effortEl) {
+      return true;
+    }
+    const isCustomSelected = selEl.value === "__custom__";
+    return (
+      selEl.value !== (formCard.dataset.baseSelect ?? "") ||
+      (isCustomSelected && customEl.value !== (formCard.dataset.baseCustom ?? "")) ||
+      effortEl.value !== (formCard.dataset.baseEffort ?? "")
+    );
+  }
+
+  function patchPanelInnerHtml(container, panelName, nextHtml) {
+    const panel = container.querySelector(`[data-config-panel="${panelName}"]`);
+    if (!panel) {
+      return false;
+    }
+    if (panel.innerHTML !== nextHtml) {
+      panel.innerHTML = nextHtml;
+    }
+    return true;
+  }
+
+  function patchConfigViewInPlace(container) {
+    const prefix = getActiveConfigPrefix();
+    if (!prefix || !state.snapshot) {
+      return false;
+    }
+    const formCard = container.querySelector(`[data-config-form="${prefix}"]`);
+    if (!formCard || formCard.dataset.configLang !== state.lang) {
+      return false;
+    }
+    const snap = state.snapshot;
+    if (prefix === "ws" && formCard.dataset.configWs !== (snap.selectedWorkspace || "")) {
+      return false;
+    }
+    const nextSig = buildConfigFormSignature(prefix, snap);
+    if (!isConfigFormBusy(prefix, formCard) && formCard.dataset.configSig !== nextSig) {
+      return false;
+    }
+    if (prefix === "ws") {
+      const gateBtn = formCard.querySelector("#toggle-stop-gate");
+      if (gateBtn) {
+        const nextChecked = snap.pluginConfig?.workspace?.stopReviewGate ? "true" : "false";
+        if (gateBtn.getAttribute("aria-checked") !== nextChecked) {
+          gateBtn.setAttribute("aria-checked", nextChecked);
+        }
+      }
+      return patchPanelInnerHtml(container, "ws-effective", renderWorkspaceEffectiveBody(snap));
+    }
+    const okOverrides = patchPanelInnerHtml(container, "global-overrides", renderGlobalOverridesBody(snap));
+    const okCodex = patchPanelInnerHtml(container, "global-codex-cfg", renderCodexConfigBody(snap));
+    return okOverrides && okCodex;
+  }
+
+  function patchTasksViewInPlace(container) {
+    if (state.surface !== "tasks" || state.tasksTab !== "tasks" || state.selectedJobId || !state.snapshot) {
+      return false;
+    }
+    const card = container.querySelector('[data-tasks-card="1"]');
+    if (!card || card.dataset.tasksLang !== state.lang) {
+      return false;
+    }
+    const filtersEl = card.querySelector("[data-tasks-filters]");
+    const listHost = card.querySelector("[data-tasks-list-body]");
+    if (!filtersEl || !listHost) {
+      return false;
+    }
+    const { filtersHtml, listHtml } = buildTasksViewParts();
+    if (filtersEl.innerHTML !== filtersHtml) {
+      filtersEl.innerHTML = filtersHtml;
+    }
+    if (listHost.innerHTML !== listHtml) {
+      listHost.innerHTML = listHtml;
+    }
+    return true;
+  }
+
+  function buildConsoleTabSignature() {
+    const snap = state.snapshot;
+    if (!snap || state.surface !== "console") {
+      return null;
+    }
+    if (state.tab === "analytics") {
+      return JSON.stringify({
+        tab: "analytics",
+        lang: state.lang,
+        range: state.analyticsRange,
+        ws: state.analyticsWorkspace,
+        sortCol: state.wsSortCol,
+        sortDir: state.wsSortDir,
+        nowDay: toLocalDayKey(Number.isFinite(snap.analytics?.nowMs) ? snap.analytics.nowMs : Date.now()),
+        records: snap.analytics?.records || []
+      });
+    }
+    if (state.tab === "runtime") {
+      return JSON.stringify({
+        tab: "runtime",
+        lang: state.lang,
+        stateRoot: snap.stateRoot || "",
+        env: snap.runtime?.environment || null,
+        auth: snap.runtime?.auth || null,
+        brokers: snap.brokers || []
+      });
+    }
+    return null;
+  }
+
+  function renderMain(options = {}) {
+    const el = document.getElementById("main");
+    if (!state.snapshot) {
+      lastMainSignature = null;
+      el.innerHTML = `<div class="empty">${t("loading")}</div>`;
+      return;
+    }
+    if (patchJobDetailInPlace(el)) {
+      return;
+    }
+    if (patchTasksViewInPlace(el)) {
+      return;
+    }
+    if (options.preserveConfigForm && patchConfigViewInPlace(el)) {
+      return;
+    }
+    if (state.surface === "console" && (state.tab === "analytics" || state.tab === "runtime")) {
+      if (options.isPoll && state.tab === "analytics" && document.activeElement?.id === "analytics-ws-select") {
+        return;
+      }
+      const nextSig = buildConsoleTabSignature();
+      if (options.isPoll && nextSig && nextSig === lastMainSignature) {
+        return;
+      }
+      const tableWraps = el.querySelectorAll ? [...el.querySelectorAll(".table-wrap")] : [];
+      const savedScrollLefts = tableWraps.map((w) => w.scrollLeft || 0);
+      hideChartTip();
+      el.innerHTML = state.tab === "analytics" ? renderAnalyticsTab() : renderRuntimeTab();
+      lastMainSignature = nextSig;
+      if (savedScrollLefts.length > 0 && el.querySelectorAll) {
+        const nextWraps = [...el.querySelectorAll(".table-wrap")];
+        nextWraps.forEach((w, idx) => {
+          if (savedScrollLefts[idx]) {
+            w.scrollLeft = savedScrollLefts[idx];
+          }
+        });
+      }
+      return;
+    }
+    lastMainSignature = null;
+    const savedPreScroll = captureDetailPreScroll(el);
+    if (state.surface === "tasks") {
+      el.innerHTML = state.tasksTab === "workspace" ? renderWorkspaceConfigView() : renderTasksView();
+      restoreDetailPreScroll(el, savedPreScroll);
+      return;
+    }
+    el.innerHTML = renderConfigTab();
+  }
+
+  function syncTabButtons() {
+    document.querySelectorAll("#console-tabs .tab").forEach((btn) => {
+      const active = btn.dataset.tab === state.tab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute?.("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll("#tasks-tabs .tab").forEach((btn) => {
+      const active = btn.dataset.tasksTab === state.tasksTab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute?.("aria-selected", active ? "true" : "false");
+    });
+  }
+
+  function renderAll(options = {}) {
+    syncTabButtons();
+    renderHeader();
+    renderMain(options);
+  }
+
+  function buildFixPromptFromFindings() {
+    const d = state.detail;
+    const picked = (d.findings || []).filter((f) => state.selectedFindings.has(f.index));
+    const lines = [t("fixHeader", d.job.title, d.job.id, picked.length), ""];
+    for (const f of picked) {
+      const loc = f.file ? `${f.file}${f.lineStart ? `:${f.lineStart}${f.lineEnd && f.lineEnd !== f.lineStart ? `-${f.lineEnd}` : ""}` : ""}` : "";
+      lines.push(`- [${f.severity.toUpperCase()}] ${f.title}${loc ? ` (${loc})` : ""}`);
+      if (f.body) { lines.push(`  Issue: ${f.body}`); }
+      if (f.recommendation) { lines.push(`  Fix: ${f.recommendation}`); }
+    }
+    return lines.join("\n");
+  }
+
+  document.getElementById("console-tabs").addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".tab");
+    if (!btn) { return; }
+    state.tab = btn.dataset.tab;
+    clearSelectedJob();
+    renderAll();
+  });
+
+  document.getElementById("tasks-tabs").addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".tab");
+    if (!btn) { return; }
+    state.tasksTab = btn.dataset.tasksTab;
+    clearSelectedJob();
+    renderAll();
+  });
+
+  const noticeEl = document.getElementById("notice");
+  if (noticeEl) {
+    noticeEl.addEventListener("click", (ev) => {
+      if (ev.target?.closest?.("[data-dismiss-notice]")) {
+        showNotice("");
+      }
+    });
+    noticeEl.addEventListener("mouseenter", () => {
+      clearNoticeTimer();
+    });
+    noticeEl.addEventListener("mouseleave", () => {
+      if (noticeAutoHideMs && !noticeEl.classList.contains("hidden")) {
+        scheduleNoticeAutoHide(Math.min(noticeAutoHideMs, 1500));
+      }
+    });
+  }
+
+  document.getElementById("btn-refresh").addEventListener("click", async () => {
+    const token = showNotice(t("refreshing"), { autoHideMs: null });
+    try {
+      const reqScope = getScopeKey();
+      const detailJobId = state.selectedJobId;
+      const hasSelectedJob = Boolean(detailJobId);
+      const applied = await refreshSnapshot(true, { skipMainRender: hasSelectedJob });
+      if (applied && hasSelectedJob && state.selectedJobId === detailJobId && getScopeKey() === reqScope) {
+        await loadJobDetail(detailJobId, true);
+      }
+      if (noticeSeq === token) {
+        showNotice("");
+      }
+    } catch (e) {
+      showNotice(e.message, true);
+    }
+  });
+
+  document.getElementById("main").addEventListener("click", async (ev) => {
+    const rangeBtn = ev.target.closest("[data-analytics-range]");
+    if (rangeBtn) { state.analyticsRange = rangeBtn.dataset.analyticsRange; hideChartTip(); renderMain(); return; }
+    const wsSortTh = ev.target.closest("[data-ws-sort-col]");
+    if (wsSortTh) {
+      const col = wsSortTh.dataset.wsSortCol;
+      if (state.wsSortCol === col) { state.wsSortDir = state.wsSortDir === "desc" ? "asc" : "desc"; }
+      else { state.wsSortCol = col; state.wsSortDir = "desc"; }
+      hideChartTip(); renderMain(); return;
+    }
+    const wsRow = ev.target.closest("[data-analytics-ws-row]");
+    if (wsRow) {
+      const next = wsRow.dataset.analyticsWsRow;
+      state.analyticsWorkspace = state.analyticsWorkspace === next ? "" : next;
+      hideChartTip(); renderMain(); return;
+    }
+    const filterBtn = ev.target.closest("[data-filter]");
+    if (filterBtn) { state.filter = filterBtn.dataset.filter; renderMain(); return; }
+    const detailTabBtn = ev.target.closest("button[data-detail-tab]");
+    if (detailTabBtn) { state.detailTab = detailTabBtn.dataset.detailTab; renderMain(); return; }
+    const actionBtn = ev.target.closest("[data-action]");
+    if (actionBtn) {
+      const act = actionBtn.dataset.action;
+      const reqScope = getScopeKey();
+      try {
+        if (act === "back-list") { clearSelectedJob(); renderMain(); }
+        else if (act === "select-all-findings") { state.selectedFindings = new Set((state.detail?.findings || []).map((f) => f.index)); renderMain(); }
+        else if (act === "clear-findings") { state.selectedFindings.clear(); renderMain(); }
+        else if (act === "send-findings") { await sendToConversation(buildFixPromptFromFindings()); }
+        else if (act === "send-report") { await sendToConversation(`${t("reportHeader")}\n\n${state.detail.rendered}`); }
+        else if (act === "cancel-job") {
+          const jid = actionBtn.dataset.jobId;
+          if (state.confirmCancelId !== jid) { state.confirmCancelId = jid; renderMain(); return; }
+          state.confirmCancelId = null;
+          const jobWs = state.detail?.job?.workspaceRoot || null;
+          const sid = state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot?.activeSessionId || undefined) : undefined;
+          const cancelArgs = {
+            job_id: jid,
+            surface: state.surface,
+            ...(sid ? { session_id: sid } : {})
+          };
+          if (state.surface === "console" && jobWs) {
+            cancelArgs.workspace_root = jobWs;
+          } else if (state.surface === "tasks" && state.snapshot?.selectedWorkspace && (!jobWs || jobWs === state.snapshot.selectedWorkspace)) {
+            cancelArgs.workspace_root = state.snapshot.selectedWorkspace;
+          }
+          let res;
+          try {
+            res = await callTool("codex_panel_cancel_job", cancelArgs);
+          } catch (cancelErr) {
+            const payload = cancelErr?.structuredContent;
+            if (payload?.snapshot && applyActionSnapshot(payload.snapshot, reqScope)) {
+              await loadJobDetail(jid, true).catch(() => renderMain());
+            } else {
+              renderMain();
+            }
+            showNotice(formatActionMessage(payload?.action) || cancelErr.message, true);
+            return;
+          }
+          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+            return;
+          }
+          await loadJobDetail(jid, true);
+          showNotice(formatActionMessage(res.action), res.action?.cancelled === false);
+        } else if (act === "save-ws-config" || act === "clear-ws-overrides") {
+          const clear = act === "clear-ws-overrides";
+          const stopGate = document.getElementById("toggle-stop-gate")?.getAttribute("aria-checked") === "true";
+          const res = await callTool("codex_panel_save_config", {
+            scope: "workspace", surface: state.surface,
+            session_id: state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot.activeSessionId) : undefined,
+            workspace_root: state.snapshot.selectedWorkspace, stop_review_gate: stopGate,
+            default_model: clear ? null : readModelFieldValue("ws"),
+            default_reasoning_effort: clear ? null : (document.getElementById("ws-effort")?.value || null)
+          });
+          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+            return;
+          }
+          renderAll(); showNotice(t("msgSavedWs"));
+        } else if (act === "toggle-ws-row-gate") {
+          const next = actionBtn.getAttribute("aria-checked") !== "true";
+          const res = await callTool("codex_panel_save_config", {
+            scope: "workspace", surface: "console", workspace_root: actionBtn.dataset.ws, stop_review_gate: next
+          });
+          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+            return;
+          }
+          renderAll({ preserveConfigForm: true }); showNotice(next ? t("msgGateOn") : t("msgGateOff"));
+        } else if (act === "reset-ws-row") {
+          const res = await callTool("codex_panel_save_config", {
+            scope: "workspace", surface: "console", workspace_root: actionBtn.dataset.ws,
+            stop_review_gate: false, default_model: null, default_reasoning_effort: null
+          });
+          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+            return;
+          }
+          renderAll({ preserveConfigForm: true }); showNotice(t("msgResetWs"));
+        } else if (act === "set-lang") {
+          const nextLang = actionBtn.dataset.lang === "zh" ? "zh" : "en";
+          if (nextLang === state.lang) { return; }
+          const res = await callTool("codex_panel_save_config", {
+            scope: "global", surface: "console", workspace_root: state.snapshot.selectedWorkspace, language: nextLang
+          });
+          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+            return;
+          }
+          renderAll(); showNotice(t("msgSavedGlobal"));
+        } else if (act === "save-global-config" || act === "clear-global-config") {
+          const clear = act === "clear-global-config";
+          const res = await callTool("codex_panel_save_config", {
+            scope: "global", surface: "console", workspace_root: state.snapshot.selectedWorkspace,
+            language: state.lang,
+            default_model: clear ? null : readModelFieldValue("global"),
+            default_reasoning_effort: clear ? null : (document.getElementById("global-effort")?.value || null)
+          });
+          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+            return;
+          }
+          renderAll(); showNotice(t("msgSavedGlobal"));
+        } else if (act === "refresh-runtime") {
+          const applied = await refreshSnapshot(true);
+          if (applied) {
+            showNotice(t("msgRuntimeUpdated"));
+          }
+        }
+        else if (act === "stop-broker") {
+          const res = await callTool("codex_panel_stop_broker", { workspace_root: actionBtn.dataset.ws });
+          if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+            return;
+          }
+          renderAll(); showNotice(formatActionMessage(res.action));
+        }
+      } catch (e) { showNotice(e.message, true); }
+      return;
+    }
+    const toggleBtn = ev.target.closest("#toggle-stop-gate");
+    if (toggleBtn) {
+      const reqScope = getScopeKey();
+      const prev = toggleBtn.getAttribute("aria-checked") === "true";
+      const next = !prev;
+      toggleBtn.setAttribute("aria-checked", next ? "true" : "false");
+      try {
+        const res = await callTool("codex_panel_save_config", {
+          scope: "workspace", surface: state.surface,
+          session_id: state.surface === "tasks" ? (state.pinnedSessionId || state.snapshot.activeSessionId) : undefined,
+          workspace_root: state.snapshot.selectedWorkspace, stop_review_gate: next
+        });
+        if ((res.snapshot && !applyActionSnapshot(res.snapshot, reqScope)) || getScopeKey() !== reqScope) {
+          return;
+        }
+        renderAll({ preserveConfigForm: true }); showNotice(next ? t("msgGateOn") : t("msgGateOff"));
+      } catch (e) {
+        toggleBtn.setAttribute("aria-checked", prev ? "true" : "false");
+        showNotice(e.message, true);
+      }
+      return;
+    }
+    const openRow = ev.target.closest("[data-open-job]");
+    if (openRow) {
+      try {
+        await loadJobDetail(openRow.dataset.openJob);
+      } catch (e) { showNotice(e.message, true); }
+    }
+  });
+
+  document.getElementById("main").addEventListener("keydown", async (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") {
+      return;
+    }
+    const wsSortTh = ev.target?.closest?.("[data-ws-sort-col]");
+    if (wsSortTh) {
+      ev.preventDefault();
+      const col = wsSortTh.dataset.wsSortCol;
+      if (state.wsSortCol === col) { state.wsSortDir = state.wsSortDir === "desc" ? "asc" : "desc"; }
+      else { state.wsSortCol = col; state.wsSortDir = "desc"; }
+      hideChartTip();
+      renderMain();
+      return;
+    }
+    const wsRow = ev.target?.closest?.("[data-analytics-ws-row]");
+    if (wsRow) {
+      ev.preventDefault();
+      const next = wsRow.dataset.analyticsWsRow;
+      state.analyticsWorkspace = state.analyticsWorkspace === next ? "" : next;
+      hideChartTip();
+      renderMain();
+      return;
+    }
+    const openRow = ev.target?.closest?.("[data-open-job]");
+    if (!openRow) {
+      return;
+    }
+    ev.preventDefault();
+    try {
+      await loadJobDetail(openRow.dataset.openJob);
+    } catch (e) { showNotice(e.message, true); }
+  });
+
+  document.getElementById("main").addEventListener("change", async (ev) => {
+    if (ev.target.id === "analytics-ws-select") {
+      state.analyticsWorkspace = ev.target.value || "";
+      hideChartTip();
+      renderMain();
+      return;
+    }
+    if (ev.target.matches("[data-model-select]")) {
+      const prefix = ev.target.dataset.modelSelect;
+      const customEl = document.getElementById(`${prefix}-model-custom`);
+      if (customEl) {
+        const showCustom = ev.target.value === "__custom__";
+        customEl.classList.toggle("hidden", !showCustom);
+        if (showCustom) { customEl.focus(); }
+      }
+    } else if (ev.target.matches("[data-finding-idx]")) {
+      const idx = Number(ev.target.dataset.findingIdx);
+      if (ev.target.checked) { state.selectedFindings.add(idx); } else { state.selectedFindings.delete(idx); }
+      const mainEl = document.getElementById("main");
+      const countEl = mainEl?.querySelector?.("[data-findings-count]");
+      const sendBtn = mainEl?.querySelector?.('[data-action="send-findings"]');
+      if (countEl && sendBtn) {
+        countEl.textContent = t("findingsCount", (state.detail?.findings || []).length, state.selectedFindings.size);
+        sendBtn.disabled = state.selectedFindings.size === 0;
+      } else {
+        renderMain();
+      }
+    }
+  });
+
+  document.getElementById("main").addEventListener("input", (ev) => {
+    if (ev.target.id === "job-search") {
+      state.search = ev.target.value;
+      const mainEl = document.getElementById("main");
+      if (!mainEl || !patchTasksViewInPlace(mainEl)) {
+        renderMain();
+      }
+    }
+  });
+
+  function hideChartTip() {
+    const tipEl = document.getElementById("chart-tip");
+    if (tipEl) {
+      tipEl.classList.add("hidden");
+    }
+  }
+
+  function showChartTip(host, anchorX, anchorY) {
+    const tipEl = document.getElementById("chart-tip");
+    if (!tipEl || !host) {
+      hideChartTip();
+      return;
+    }
+    let parsed;
+    try { parsed = JSON.parse(host.dataset.tip); } catch { hideChartTip(); return; }
+    const rowsHtml = (parsed.rows || []).map(([k, v]) => `<div class="chart-tip-row"><span class="muted">${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("");
+    tipEl.innerHTML = `<div class="chart-tip-title">${esc(parsed.title || "")}</div>${rowsHtml}`;
+    tipEl.classList.remove("hidden");
+    const rect = tipEl.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 800;
+    const vh = window.innerHeight || 600;
+    const left = Math.min(vw - rect.width - 10, Math.max(8, anchorX + 12));
+    const top = anchorY + rect.height + 16 > vh ? Math.max(8, anchorY - rect.height - 12) : anchorY + 12;
+    tipEl.style.left = `${left}px`;
+    tipEl.style.top = `${top}px`;
+  }
+
+  document.getElementById("main").addEventListener("mousemove", (ev) => {
+    const host = ev.target?.closest?.("[data-tip]");
+    if (!host) { hideChartTip(); return; }
+    showChartTip(host, ev.clientX, ev.clientY);
+  });
+
+  document.getElementById("main").addEventListener("focusin", (ev) => {
+    const host = ev.target?.closest?.("[data-tip]");
+    if (!host) { return; }
+    const r = host.getBoundingClientRect?.();
+    if (r) {
+      showChartTip(host, r.left + r.width / 2, r.top);
+    }
+  });
+
+  document.getElementById("main").addEventListener("focusout", (ev) => {
+    if (ev.target?.closest?.("[data-tip]")) {
+      hideChartTip();
+    }
+  });
+
+  document.getElementById("main").addEventListener("mouseleave", () => hideChartTip());
+
+  window.addEventListener("message", (ev) => {
+    const msg = ev.data;
+    if (IS_DEMO || ev.source !== parentWin || msg?.jsonrpc !== "2.0") { return; }
+    if (parentOrigin !== "*" && ev.origin !== parentOrigin) { return; }
+    if (msg.method === "ping") { if (msg.id !== undefined) { post({ id: msg.id, result: {} }); } return; }
+    if (msg.method === "ui/notifications/host-context-changed") { applyHostContext(msg.params); return; }
+    if (msg.method === "ui/notifications/tool-input") {
+      hasReceivedToolInput = true;
+      clearTimeout(initTimer);
+      initTimer = null;
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result") {
+      hasReceivedToolResult = true;
+      clearTimeout(initTimer);
+      initTimer = null;
+      snapshotSeq += 1;
+      const data = msg.params?.structuredContent;
+      if (data?.workspaces) {
+        const scopeChanged = applySnapshot(data);
+        if (state.surface === "tasks") {
+          state.tasksTab = "tasks";
+          if (!data.initialDetail) {
+            clearSelectedJob();
+          }
+        }
+        if (data.initialDetail) {
+          detailSeq += 1;
+          state.selectedJobId = data.initialDetail.job.id;
+          state.detail = data.initialDetail;
+          state.selectedFindings = new Set((data.initialDetail.findings || []).map((f) => f.index));
+          state.detailTab = resolveDefaultDetailTab(data.initialDetail);
+        }
+        renderAll({ preserveConfigForm: !data.initialDetail && !scopeChanged });
+        schedulePoll();
+      } else if (data?.surface === "console" && data?.requiresSnapshotRefresh) {
+        const surfaceChanged = state.surface !== "console";
+        state.surface = "console";
+        state.pinnedSessionId = null;
+        if (surfaceChanged) {
+          state.snapshot = null;
+          clearSelectedJob();
+        }
+        if (data.initialTab && ["config", "analytics", "runtime"].includes(data.initialTab)) {
+          if (state.tab !== data.initialTab) {
+            clearSelectedJob();
+          }
+          state.tab = data.initialTab;
+        }
+        if (data.language === "zh" || data.language === "en") {
+          state.lang = data.language;
+          document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+        }
+        syncTabButtons();
+        renderHeader();
+        if (surfaceChanged) {
+          renderMain();
+        }
+        refreshSnapshot(false, { surface: "console", workspaceRoot: data.selectedWorkspace, preserveConfigForm: !surfaceChanged })
+          .then((applied) => {
+            if (applied) {
+              schedulePoll();
+            }
+          })
+          .catch((e) => showNotice(e.message, true));
+      }
+      return;
+    }
+    if (!msg.method && msg.id === 1 && !ready) {
+      if (msg.error) { showNotice(msg.error.message || t("errInitFailed"), true); return; }
+      if (ev.origin && ev.origin !== "null") { parentOrigin = ev.origin; }
+      hostCapabilities = msg.result?.hostCapabilities || {};
+      applyHostContext(msg.result?.hostContext);
+      ready = true;
+      post({ method: "ui/notifications/initialized", params: {} });
+      if (typeof ResizeObserver === "function") {
+        new ResizeObserver(() => post({
+          method: "ui/notifications/size-changed",
+          params: { width: document.documentElement.clientWidth, height: Math.ceil(document.body.getBoundingClientRect().height) }
+        })).observe(document.body);
+      }
+      if (!state.snapshot && !hasReceivedToolResult && !hasReceivedToolInput) {
+        clearTimeout(initTimer);
+        initTimer = setTimeout(() => {
+          initTimer = null;
+          if (!state.snapshot && !hasReceivedToolResult && !hasReceivedToolInput) {
+            refreshSnapshot(false, { isInitFallback: true })
+              .then((applied) => {
+                if (applied) {
+                  schedulePoll();
+                }
+              })
+              .catch((e) => {
+                if (!hasReceivedToolResult) {
+                  showNotice(e.message, true);
+                }
+              });
+          }
+        }, 180);
+      }
+      return;
+    }
+    if (!msg.method && pending.has(msg.id)) {
+      const req = pending.get(msg.id);
+      pending.delete(msg.id);
+      clearTimeout(req.timeout);
+      if (msg.error) { req.reject(new Error(msg.error.message || t("errCallFailed"))); } else { req.resolve(msg.result); }
+    }
+  });
+
+  function handleDemoTool(name, args) {
+    if (name === "codex_panel_snapshot") {
+      return state.snapshot;
+    }
+    if (name === "codex_panel_save_config") {
+      const pc = state.snapshot.pluginConfig;
+      if (args.scope === "global") {
+        if (args.language) {
+          pc.language = args.language;
+          pc.global.language = args.language;
+        }
+        if (Object.prototype.hasOwnProperty.call(args, "default_model")) {
+          pc.global.defaultModel = args.default_model || null;
+        }
+        if (Object.prototype.hasOwnProperty.call(args, "default_reasoning_effort")) {
+          pc.global.defaultReasoningEffort = args.default_reasoning_effort || null;
+        }
+      } else {
+        const targetWs = (state.snapshot.workspaces || []).find((w) => w.workspaceRoot === args.workspace_root) || state.snapshot.workspaces?.[0];
+        const wsCfg = targetWs ? targetWs.config : pc.workspace;
+        if (Object.prototype.hasOwnProperty.call(args, "stop_review_gate")) {
+          wsCfg.stopReviewGate = Boolean(args.stop_review_gate);
+        }
+        if (Object.prototype.hasOwnProperty.call(args, "default_model")) {
+          wsCfg.defaultModel = args.default_model || null;
+        }
+        if (Object.prototype.hasOwnProperty.call(args, "default_reasoning_effort")) {
+          wsCfg.defaultReasoningEffort = args.default_reasoning_effort || null;
+        }
+        if (!args.workspace_root || args.workspace_root === state.snapshot.selectedWorkspace) {
+          pc.workspace = { ...wsCfg };
+        }
+      }
+      pc.effective = {
+        stopReviewGate: Boolean(pc.workspace.stopReviewGate),
+        model: pc.workspace.defaultModel || pc.global.defaultModel || null,
+        modelSource: pc.workspace.defaultModel ? "workspace" : pc.global.defaultModel ? "global" : "codex",
+        reasoningEffort: pc.workspace.defaultReasoningEffort || pc.global.defaultReasoningEffort || null,
+        reasoningEffortSource: pc.workspace.defaultReasoningEffort ? "workspace" : pc.global.defaultReasoningEffort ? "global" : "codex"
+      };
+      return { snapshot: state.snapshot, action: { message: "Demo OK" } };
+    }
+    if (name === "codex_panel_job_detail") {
+      const matched = (state.snapshot.jobs || []).find((j) => j.id === args.job_id) || state.snapshot.jobs[0];
+      const hasFindings = matched?.executionMode === "stop-gate";
+      return {
+        job: matched,
+        findings: hasFindings
+          ? [{ index: 0, severity: "high", title: "Concurrent write race", body: "Missing file lock during parallel job state update.", file: "scripts/lib/state.mjs", lineStart: 42, lineEnd: 58, recommendation: "Use directory lock + atomic rename." }]
+          : [],
+        prompt: "Review the dual-entry monitor changes and verify there are no state concurrency bugs.",
+        rendered: hasFindings ? "Review finished with 1 finding." : "Task is still applying patch to ui/monitor.html.",
+        logText: "[2026-12-14T07:00:00Z] Starting Codex job.\n[2026-12-14T07:00:18Z] Running..."
+      };
+    }
+    return { snapshot: state.snapshot, action: { message: "Demo OK" } };
+  }
+
+  if (IS_DEMO) {
+    const isApi = params.get("auth") === "api";
+    const demoNow = Date.now();
+    const demoDay = (offset) => addLocalDaysMs(demoNow, offset) + 10 * 3_600_000;
+    if (params.get("theme") === "dark") { document.documentElement.dataset.theme = "dark"; }
+    applySnapshot({
+      surface: state.surface, stateRoot: "~/.gemini/config/plugin-data/codex-plugin-agy/state",
+      selectedWorkspace: "/Users/dev/codex-plugin-agy", activeSessionId: "sess-demo-001", sessionMode: "pinned",
+      sessions: [{ sessionId: "sess-demo-001", shortId: "sess-dem", workspaceName: "codex-plugin-agy", jobCount: 2, activeCount: 1 }],
+      workspaces: [{ workspaceRoot: "/Users/dev/codex-plugin-agy", name: "codex-plugin-agy", config: { stopReviewGate: true, defaultModel: null, defaultReasoningEffort: "high" } }],
+      jobs: [
+        { id: "task-demo-1", sessionId: "sess-demo-001", workspaceRoot: "/Users/dev/codex-plugin-agy", title: "Codex Task", kind: "task", jobClass: "task", executionMode: "background", status: "running", alive: true, phase: "editing", workspaceName: "codex-plugin-agy", model: "gpt-6.2-sol", reasoningEffort: "medium", durationMs: 18000, summary: "Implement dual-entry monitor", progressPreview: ["Applying patch to ui/monitor.html"], updatedAt: new Date(demoNow).toISOString() },
+        { id: "gate-demo-2", sessionId: "sess-demo-001", workspaceRoot: "/Users/dev/codex-plugin-agy", title: "Codex Stop Review Gate", kind: "stop-gate", jobClass: "review", executionMode: "stop-gate", status: "completed", blocked: true, findingsCount: 1, workspaceName: "codex-plugin-agy", model: "gpt-6.2-sol", reasoningEffort: "high", durationMs: 22000, tokenUsage: { totalTokens: 5400 }, summary: "Blocked on 1 concurrency finding", updatedAt: new Date(demoNow).toISOString() }
+      ],
+      analytics: {
+        nowMs: demoNow,
+        totalJobs: 4,
+        activeJobs: 1,
+        records: [
+          { ts: demoDay(-5), date: toLocalDayKey(demoDay(-5)), category: "task", status: "completed", blocked: false, findings: 0, workspaceKey: "/Users/dev/codex-plugin-agy", workspaceRoot: "/Users/dev/codex-plugin-agy", workspaceName: "codex-plugin-agy", durationMs: 42000, totalTokens: 18200, inputTokens: 15000, cachedInputTokens: 9000, outputTokens: 3200 },
+          { ts: demoDay(-2), date: toLocalDayKey(demoDay(-2)), category: "review", status: "completed", blocked: false, findings: 2, workspaceKey: "/Users/dev/codex-plugin-agy", workspaceRoot: "/Users/dev/codex-plugin-agy", workspaceName: "codex-plugin-agy", durationMs: 26000, totalTokens: 9600, inputTokens: 8200, cachedInputTokens: 4800, outputTokens: 1400 },
+          { ts: demoDay(0), date: toLocalDayKey(demoDay(0)), category: "stop-gate", status: "completed", blocked: true, findings: 1, workspaceKey: "/Users/dev/codex-plugin-agy", workspaceRoot: "/Users/dev/codex-plugin-agy", workspaceName: "codex-plugin-agy", durationMs: 22000, totalTokens: 5400, inputTokens: 4500, cachedInputTokens: 2100, outputTokens: 900 },
+          { ts: demoDay(0), date: toLocalDayKey(demoDay(0)), category: "task", status: "running", blocked: false, findings: 0, workspaceKey: "/Users/dev/codex-plugin-agy", workspaceRoot: "/Users/dev/codex-plugin-agy", workspaceName: "codex-plugin-agy", durationMs: null, totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }
+        ]
+      },
+      pluginConfig: { language: state.lang, global: { language: state.lang, defaultModel: null, defaultReasoningEffort: null }, workspace: { stopReviewGate: true, defaultModel: null, defaultReasoningEffort: "high" }, effective: { stopReviewGate: true, model: null, modelSource: "codex", reasoningEffort: "high", reasoningEffortSource: "workspace" } },
+      runtime: {
+        environment: { node: { available: true, detail: "v24.0.0" }, codex: { available: true, detail: "codex-cli 0.120.0" } },
+        auth: isApi ? { mode: "api_key", loggedIn: true, label: "API Key", detail: "API Key (OpenAI)", providerLabel: "OpenAI" } : { mode: "chatgpt", loggedIn: true, label: "ChatGPT · team", detail: "ChatGPT Login", providerLabel: "OpenAI" },
+        quota: isApi ? { supported: false, mode: "api_key", windows: [] } : { supported: true, mode: "chatgpt", windows: [{ label: "5h", usedPercent: 18, remainingPercent: 82, resetsAt: Math.floor(Date.now() / 1000) + 10800 }, { label: "7d", usedPercent: 42, remainingPercent: 58, resetsAt: Math.floor(Date.now() / 1000) + 259200 }] },
+        codexConfig: { model: "gpt-6.2-sol", reviewModel: null, reasoningEffort: "medium", modelProvider: "openai", sandboxMode: "workspace-write" },
+        models: [{ id: "gpt-6.2-sol", displayName: "GPT-6.2-Sol" }, { id: "gpt-6.3-astra", displayName: "GPT-6.3-Astra" }]
+      },
+      brokers: [{ workspaceRoot: "/Users/dev/codex-plugin-agy", workspaceName: "codex-plugin-agy", pid: 48210, alive: true }]
+    });
+    renderAll();
+  } else {
+    renderAll();
+    post({ id: 1, method: "ui/initialize", params: { appInfo: { name: "codex-plugin-agy-monitor", version: "1.3.0" }, appCapabilities: { availableDisplayModes: ["inline"] }, protocolVersion: PROTOCOL } });
+  }
+})();
+</script>
+</body>
+</html>

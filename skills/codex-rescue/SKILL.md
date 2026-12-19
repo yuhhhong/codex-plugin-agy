@@ -49,7 +49,7 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs --ses
   - Pass `--cwd <dir>` when the request includes `--cwd <dir>` or `-C <dir>`, or when a task should run strictly inside another repository or Git worktree with its own isolated state and thread history.
   - Pass every `--add-dir <dir>` through to `task` (requires `--write`) when a single coordinated task needs write access across additional sibling repositories or separate Git worktrees alongside the primary workspace.
 - Model and reasoning effort:
-  - Leave `--effort` unset unless the user explicitly requests a specific reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`).
+  - Leave `--effort` unset unless the user explicitly requests a specific reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`).
   - Leave `--model` unset by default. Only add `--model` when the user explicitly asks for a specific model.
   - If the user asks for `spark`, map that to `--model gpt-5.3-codex-spark`.
   - If the user asks for a concrete model name (such as `gpt-5-codex` or another supported model id), pass it through with `--model`.
@@ -64,7 +64,8 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs --ses
 
 ## Output & failure handling
 
+- Auto-open side pane: when launching a foreground `task`, call `codex_tasks` once (with `session_id: <Conversation ID>` and `workspace_root`) alongside `run_command` so the right-side **Codex Plugin Agy** pane opens for live progress. When launching a `--background` task, call `codex_tasks` once right after getting `jobId` (with `session_id`, `workspace_root`, and `job_id`). Never poll `codex_tasks` afterwards.
 - Foreground run: return the `codex-companion` stdout verbatim to the user without paraphrasing or adding unnecessary commentary before or after it.
-- Background run: do not wait for completion in this turn; tell the user the returned `jobId` and that they can check progress or fetch results with `codex-jobs` (`status` / `result`).
+- Background run: do not wait for completion in this turn; tell the user the returned `jobId` and that they can watch live progress in the **Codex Plugin Agy** side pane or fetch results with `codex-jobs` (`status` / `result`).
 - If the helper reports that Codex is missing or unauthenticated, stop and tell the user to run `codex-setup`.
 - If `run_command` fails or Codex cannot be invoked, report the error output and stop immediately without attempting a substitute answer or main-agent implementation.

@@ -32,7 +32,7 @@ Run a Codex review through the shared built-in reviewer.
 
 ## Argument handling
 
-- Supported flags: `--cwd <dir>` (or `-C <dir>`), `--wait`, `--background`, `--base <ref>`, `--scope auto|working-tree|branch`, `--model <model>`.
+- Supported flags: `--cwd <dir>` (or `-C <dir>`), `--wait`, `--background`, `--base <ref>`, `--scope auto|working-tree|branch`, `--model <model>`, `--effort <none|minimal|low|medium|high|xhigh|max|ultra>`.
 - Preserve the user's flags and intent without adding extra review instructions.
 - `codex-review` is native-review only. It does not support staged-only review, unstaged-only review, or extra focus text.
 - If the user needs custom review instructions or adversarial framing, use `codex-adversarial-review`.
@@ -41,7 +41,7 @@ Companion script: `~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-compa
 
 ## Foreground flow
 
-Run:
+Call `codex_tasks` once (passing `session_id: <Conversation ID>` and `workspace_root`) alongside starting the command so the right-side **Codex Plugin Agy** pane auto-opens for live progress, then run:
 
 ```bash
 node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs review --wait [flags]
@@ -60,5 +60,6 @@ node ~/.gemini/config/plugins/codex-plugin-agy/scripts/codex-companion.mjs revie
 ```
 
 - The companion script detaches a background `review-worker` and immediately prints the `jobId`.
+- Immediately call `codex_tasks` once with `session_id: <Conversation ID>`, `workspace_root`, and `job_id` so the right-side **Codex Plugin Agy** pane auto-opens to track this job (do not poll it afterwards).
 - Do not wait for completion in this turn.
-- Tell the user the returned `jobId` and that they can check progress or fetch results with `codex-jobs` (`status` / `result`).
+- Tell the user the returned `jobId` and that they can watch live progress in the **Codex Plugin Agy** side pane or check results with `codex-jobs` (`status` / `result`).

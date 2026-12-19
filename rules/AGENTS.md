@@ -18,6 +18,17 @@ When your system context provides a `Conversation ID`, always pass `--session-id
 
 Use the bundled skills (`codex-setup`, `codex-review`, `codex-adversarial-review`, `codex-rescue`, `codex-jobs`, and `gpt-prompting`) according to the user's request. Run them directly from the main agent rather than spawning a custom plugin subagent.
 
+### Visual Panels (Bundled `monitor` MCP Server)
+
+This plugin ships two dedicated MCP App views under the `codex-plugin-agy_monitor` MCP server:
+
+- **Left sidebar global view (`codex_console`)**: Shown as **Codex Plugin Agy** in the left sidebar. Call when the user wants to configure plugin defaults/language, view analytics/Stop Gate stats, or check auth/quota/API status and brokers.
+- **Right side pane (`codex_tasks`)**: Shown under **Side Pane → Plugins → Codex Plugin Agy**. Shows only the current conversation's Codex tasks, logs, workspace overrides, and interactive Review Findings.
+- **Auto-open on task start**: Whenever you launch a Codex job (`review`, `adversarial-review`, or `task` — foreground or `--background`), call `codex_tasks` once with `session_id: <Conversation ID>` (and `workspace_root` / `job_id` when available) so Antigravity automatically pops open the right-side **Codex Plugin Agy** pane scoped to this conversation:
+  - For `--background` runs: launch `codex-companion.mjs` first to get `jobId`, then immediately call `codex_tasks(session_id=..., workspace_root=..., job_id=...)`.
+  - For foreground runs: call `codex_tasks(session_id=..., workspace_root=...)` in parallel with (or right before) the `run_command` call so the user can watch live progress in the side pane.
+- Never call `codex_tasks` or `codex_console` in a polling loop — the open pane auto-refreshes at zero LLM tokens.
+
 ## Codex Result Handling
 
 When the companion helper returns Codex output:

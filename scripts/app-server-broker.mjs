@@ -11,7 +11,22 @@ import { BROKER_BUSY_RPC_CODE, CodexAppServerClient } from "./lib/app-server.mjs
 import { parseBrokerEndpoint } from "./lib/broker-endpoint.mjs";
 
 const STREAMING_METHODS = new Set(["turn/start", "review/start", "thread/compact/start"]);
+const IDLE_EXEMPT_METHODS = new Set(["initialize", "initialized", "broker/ping", "account/read", "account/rateLimits/read", "config/read", "model/list"]);
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const ACTIVE_SOCKET_IDLE_GRACE_MS = 2000;
+
+function safeUnlink(filePath) {
+  if (!filePath) {
+    return;
+  }
+  try {
+    fs.unlinkSync(filePath);
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      throw error;
+    }
+  }
+}
 
 function buildStreamThreadIds(method, params, result) {
   const threadIds = new Set();
@@ -70,10 +85,12 @@ async function main() {
 
   const appClient = await CodexAppServerClient.connect(cwd, { disableBroker: true });
   let activeRequestSocket = null;
+  let activeBusinessRequest = false;
   let activeStreamSocket = null;
   let activeStreamThreadIds = null;
   let shuttingDown = false;
   let idleTimer = null;
+  let lastActivityAt = Date.now();
   const sockets = new Set();
 
   function clearIdleTimer() {
@@ -88,27 +105,38 @@ async function main() {
     if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0 || shuttingDown) {
       return;
     }
-    if (sockets.size > 0 || activeRequestSocket || activeStreamSocket) {
+    if (activeRequestSocket || activeStreamSocket) {
       return;
     }
+    const baseRemaining = Math.max(0, idleTimeoutMs - (Date.now() - lastActivityAt));
+    const delayMs = baseRemaining === 0 && sockets.size > 0 ? Math.min(ACTIVE_SOCKET_IDLE_GRACE_MS, idleTimeoutMs) : baseRemaining;
     idleTimer = setTimeout(async () => {
-      if (sockets.size > 0 || activeRequestSocket || activeStreamSocket || shuttingDown) {
+      if (activeRequestSocket || activeStreamSocket || shuttingDown) {
+        return;
+      }
+      if (Date.now() - lastActivityAt < idleTimeoutMs) {
+        scheduleIdleShutdown(server);
         return;
       }
       await shutdown(server);
       process.exit(0);
-    }, idleTimeoutMs);
+    }, delayMs);
     idleTimer.unref?.();
   }
 
   function clearSocketOwnership(socket) {
+    let hadBusinessActivity = false;
     if (activeRequestSocket === socket) {
+      hadBusinessActivity = hadBusinessActivity || activeBusinessRequest;
       activeRequestSocket = null;
+      activeBusinessRequest = false;
     }
     if (activeStreamSocket === socket) {
+      hadBusinessActivity = true;
       activeStreamSocket = null;
       activeStreamThreadIds = null;
     }
+    return hadBusinessActivity;
   }
 
   function routeNotification(message) {
@@ -124,7 +152,10 @@ async function main() {
         activeStreamThreadIds = null;
         if (activeRequestSocket === target) {
           activeRequestSocket = null;
+          activeBusinessRequest = false;
         }
+        lastActivityAt = Date.now();
+        scheduleIdleShutdown(server);
       }
     }
   }
@@ -140,135 +171,152 @@ async function main() {
     }
     await appClient.close().catch(() => {});
     await new Promise((resolve) => server.close(resolve));
-    if (listenTarget.kind === "unix" && fs.existsSync(listenTarget.path)) {
-      fs.unlinkSync(listenTarget.path);
+    if (listenTarget.kind === "unix") {
+      safeUnlink(listenTarget.path);
     }
-    if (pidFile && fs.existsSync(pidFile)) {
-      fs.unlinkSync(pidFile);
-    }
+    safeUnlink(pidFile);
   }
 
   appClient.setNotificationHandler(routeNotification);
 
   const server = net.createServer((socket) => {
-    clearIdleTimer();
     sockets.add(socket);
     socket.setEncoding("utf8");
     let buffer = "";
+    let messageQueue = Promise.resolve();
 
-    socket.on("data", async (chunk) => {
+    async function handleLine(line) {
+      if (!line.trim()) {
+        return;
+      }
+
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch (error) {
+        send(socket, {
+          id: null,
+          error: buildJsonRpcError(-32700, `Invalid JSON: ${error.message}`)
+        });
+        return;
+      }
+
+      if (message.id !== undefined && message.method === "initialize") {
+        send(socket, {
+          id: message.id,
+          result: {
+            userAgent: "codex-companion-broker"
+          }
+        });
+        return;
+      }
+
+      if (message.method === "initialized" && message.id === undefined) {
+        return;
+      }
+
+      if (message.id !== undefined && message.method === "broker/ping") {
+        send(socket, { id: message.id, result: { ok: true } });
+        return;
+      }
+
+      if (message.id !== undefined && message.method === "broker/shutdown") {
+        send(socket, { id: message.id, result: {} });
+        await shutdown(server);
+        process.exit(0);
+      }
+
+      if (message.id === undefined) {
+        return;
+      }
+
+      const allowInterruptDuringActiveStream =
+        isInterruptRequest(message) && activeStreamSocket && activeStreamSocket !== socket && !activeRequestSocket;
+
+      if (
+        ((activeRequestSocket && activeRequestSocket !== socket) || (activeStreamSocket && activeStreamSocket !== socket)) &&
+        !allowInterruptDuringActiveStream
+      ) {
+        send(socket, {
+          id: message.id,
+          error: buildJsonRpcError(BROKER_BUSY_RPC_CODE, "Shared Codex broker is busy.")
+        });
+        return;
+      }
+
+      if (allowInterruptDuringActiveStream) {
+        lastActivityAt = Date.now();
+        try {
+          const result = await appClient.request(message.method, message.params ?? {});
+          send(socket, { id: message.id, result });
+        } catch (error) {
+          send(socket, {
+            id: message.id,
+            error: buildJsonRpcError(error.rpcCode ?? -32000, error.message)
+          });
+        }
+        return;
+      }
+
+      const isStreaming = STREAMING_METHODS.has(message.method);
+      const countsAsActivity = !IDLE_EXEMPT_METHODS.has(message.method);
+      activeRequestSocket = socket;
+      activeBusinessRequest = countsAsActivity;
+      if (countsAsActivity) {
+        lastActivityAt = Date.now();
+      }
+      clearIdleTimer();
+
+      try {
+        const result = await appClient.request(message.method, message.params ?? {});
+        send(socket, { id: message.id, result });
+        if (isStreaming) {
+          activeStreamSocket = socket;
+          activeStreamThreadIds = buildStreamThreadIds(message.method, message.params ?? {}, result);
+        }
+      } catch (error) {
+        send(socket, {
+          id: message.id,
+          error: buildJsonRpcError(error.rpcCode ?? -32000, error.message)
+        });
+        if (activeStreamSocket === socket && !isStreaming) {
+          activeStreamSocket = null;
+        }
+      } finally {
+        if (activeRequestSocket === socket) {
+          activeRequestSocket = null;
+          activeBusinessRequest = false;
+        }
+        if (countsAsActivity) {
+          lastActivityAt = Date.now();
+        }
+        if (!activeStreamSocket) {
+          scheduleIdleShutdown(server);
+        }
+      }
+    }
+
+    socket.on("data", (chunk) => {
       buffer += chunk;
       let newlineIndex = buffer.indexOf("\n");
       while (newlineIndex !== -1) {
         const line = buffer.slice(0, newlineIndex);
         buffer = buffer.slice(newlineIndex + 1);
         newlineIndex = buffer.indexOf("\n");
-
-        if (!line.trim()) {
-          continue;
-        }
-
-        let message;
-        try {
-          message = JSON.parse(line);
-        } catch (error) {
-          send(socket, {
-            id: null,
-            error: buildJsonRpcError(-32700, `Invalid JSON: ${error.message}`)
-          });
-          continue;
-        }
-
-        if (message.id !== undefined && message.method === "initialize") {
-          send(socket, {
-            id: message.id,
-            result: {
-              userAgent: "codex-companion-broker"
-            }
-          });
-          continue;
-        }
-
-        if (message.method === "initialized" && message.id === undefined) {
-          continue;
-        }
-
-        if (message.id !== undefined && message.method === "broker/shutdown") {
-          send(socket, { id: message.id, result: {} });
-          await shutdown(server);
-          process.exit(0);
-        }
-
-        if (message.id === undefined) {
-          continue;
-        }
-
-        const allowInterruptDuringActiveStream =
-          isInterruptRequest(message) && activeStreamSocket && activeStreamSocket !== socket && !activeRequestSocket;
-
-        if (
-          ((activeRequestSocket && activeRequestSocket !== socket) || (activeStreamSocket && activeStreamSocket !== socket)) &&
-          !allowInterruptDuringActiveStream
-        ) {
-          send(socket, {
-            id: message.id,
-            error: buildJsonRpcError(BROKER_BUSY_RPC_CODE, "Shared Codex broker is busy.")
-          });
-          continue;
-        }
-
-        if (allowInterruptDuringActiveStream) {
-          try {
-            const result = await appClient.request(message.method, message.params ?? {});
-            send(socket, { id: message.id, result });
-          } catch (error) {
-            send(socket, {
-              id: message.id,
-              error: buildJsonRpcError(error.rpcCode ?? -32000, error.message)
-            });
-          }
-          continue;
-        }
-
-        const isStreaming = STREAMING_METHODS.has(message.method);
-        activeRequestSocket = socket;
-
-        try {
-          const result = await appClient.request(message.method, message.params ?? {});
-          send(socket, { id: message.id, result });
-          if (isStreaming) {
-            activeStreamSocket = socket;
-            activeStreamThreadIds = buildStreamThreadIds(message.method, message.params ?? {}, result);
-          }
-          if (activeRequestSocket === socket) {
-            activeRequestSocket = null;
-          }
-        } catch (error) {
-          send(socket, {
-            id: message.id,
-            error: buildJsonRpcError(error.rpcCode ?? -32000, error.message)
-          });
-          if (activeRequestSocket === socket) {
-            activeRequestSocket = null;
-          }
-          if (activeStreamSocket === socket && !isStreaming) {
-            activeStreamSocket = null;
-          }
-        }
+        messageQueue = messageQueue.then(() => handleLine(line)).catch(() => {});
       }
     });
 
-    socket.on("close", () => {
+    function handleSocketDisconnect() {
       sockets.delete(socket);
-      clearSocketOwnership(socket);
+      if (clearSocketOwnership(socket)) {
+        lastActivityAt = Date.now();
+      }
       scheduleIdleShutdown(server);
-    });
+    }
 
-    socket.on("error", () => {
-      sockets.delete(socket);
-      clearSocketOwnership(socket);
-      scheduleIdleShutdown(server);
-    });
+    socket.on("close", handleSocketDisconnect);
+    socket.on("error", handleSocketDisconnect);
   });
 
   process.on("SIGTERM", async () => {

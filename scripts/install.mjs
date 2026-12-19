@@ -11,6 +11,7 @@ const SOURCE_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const INSTALL_ENTRIES = [
   "plugin.json",
   "hooks.json",
+  "mcp_config.json",
   "package.json",
   "LICENSE",
   "NOTICE",
@@ -21,7 +22,8 @@ const INSTALL_ENTRIES = [
   "skills",
   "prompts",
   "schemas",
-  "scripts"
+  "scripts",
+  "ui"
 ];
 
 function parseCliArgs(argv) {
@@ -101,7 +103,7 @@ function installCopy(targetDir) {
     fs.cpSync(src, path.join(targetDir, entry), { recursive: true });
   }
   console.log(`Installed ${PLUGIN_NAME} to: ${targetDir}`);
-  console.log("Antigravity will automatically load its rules, skills, and hooks on the next turn.");
+  console.log("Antigravity will automatically load its rules, skills, hooks, and Codex Monitor MCP App on the next turn.");
 }
 
 function installLink(targetDir) {
@@ -114,7 +116,7 @@ function installLink(targetDir) {
   const linkType = process.platform === "win32" ? "junction" : "dir";
   fs.symlinkSync(SOURCE_DIR, targetDir, linkType);
   console.log(`Linked ${PLUGIN_NAME}: ${targetDir} -> ${SOURCE_DIR}`);
-  console.log("Antigravity will automatically load its rules, skills, and hooks on the next turn.");
+  console.log("Antigravity will automatically load its rules, skills, hooks, and Codex Monitor MCP App on the next turn.");
 }
 
 function uninstall(targetDir) {

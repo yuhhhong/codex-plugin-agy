@@ -16,6 +16,7 @@
 | **Stop 自动审查门禁** | Antigravity 实际修改仓库代码准备结束时自动跑只读 Codex 验收，有实质缺陷则打回自动修复（自动跳过纯聊天与手动审查） | “在这个项目开启 / 关闭 Codex 自动审查门禁”（`codex-setup`） | `setup --enable-review-gate` / `setup --disable-review-gate`（按项目默认关闭） |
 | **任务委派与续跑** | 把排障、根因分析、修 Bug 或实现直接交给 Codex，支持前台/后台、续跑与跨仓联动 | “交给 Codex 排查/修复…” / “让 Codex 接着上次继续”（`codex-rescue`） | `task --write "<任务>"` / `--background` / `--resume-last` |
 | **后台任务与 Broker 管理** | 查进度、等待完成、取完整报告、取消任务、手动释放共享 `app-server` | “查 Codex 任务状态 / 获取结果 / 取消任务 / 停止 broker”（`codex-jobs`） | `status` / `result [id]` / `cancel [id]` / `stop-broker` |
+| **双入口可视化面板** | 内置零依赖 MCP App，左右入口统一显示为 **Codex Plugin Agy**：左侧导航（配置管理 + 默认英文/中文切换 + 统计分析 + 环境/配额/API 模式与 Broker），右侧侧面板（仅当前会话前/后台/门禁任务状态、工作区配置与 Findings 一键发回对话修复，启动 Codex 任务时自动弹出） | “打开 Codex 全局面板” / “打开 Codex 任务面板”（`codex_console` / `codex_tasks`） | 左侧导航 → **Codex Plugin Agy**；侧面板 → 插件 → **Codex Plugin Agy** |
 | **环境检查与安装引导** | 检查 Node、Codex CLI、`app-server` 与登录状态，缺失时引导安装 | “检查 Codex 环境配置”（`codex-setup`） | `setup` |
 
 > **内置特性（无需手动触发）**：支持多仓库 / Git Worktree 联动（`--add-dir` / `--cwd`）、同工作区多对话窗口自动会话隔离（透传 `--session-id`）、内置 `gpt-prompting` 提示词参考，以及共享 `codex app-server` broker（30 分钟空闲自动退出）与后台 detached worker。
