@@ -1874,3 +1874,215 @@ test("cold-start fast path defers blocking runtime probe and UI auto-hydrates pe
   });
   clearRuntimeCache();
 });
+
+test("monitor UI localizes system job metadata in zh, renders kind badges, and maps verifying phase", async () => {
+  const html = fs.readFileSync(path.resolve("ui/monitor.html"), "utf8");
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, "monitor.html should include inline script");
+  const script = scriptMatch[1];
+
+  const makeEl = (tag) => {
+    const children = new Map();
+    const listeners = new Map();
+    return {
+      tag,
+      innerHTML: "",
+      textContent: "",
+      className: "",
+      value: "",
+      disabled: false,
+      dataset: {},
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {},
+      addEventListener: (type, fn) => {
+        if (!listeners.has(type)) {
+          listeners.set(type, []);
+        }
+        listeners.get(type).push(fn);
+      },
+      querySelector: (sel) => {
+        if (!children.has(sel)) {
+          children.set(sel, makeEl(sel));
+        }
+        return children.get(sel);
+      },
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ height: 400 }),
+      closest: () => null
+    };
+  };
+
+  const els = new Map();
+  for (const id of ["brand-title", "auth-badge", "topbar-controls", "btn-refresh", "quota-strip", "console-tabs", "tasks-tabs", "notice", "main"]) {
+    els.set(id, makeEl(id));
+  }
+  const winListeners = [];
+  const parentWin = { postMessage() {} };
+  const sandbox = {
+    URLSearchParams,
+    location: { search: "" },
+    navigator: {},
+    console,
+    Date,
+    Math,
+    JSON,
+    Set,
+    Map,
+    Promise,
+    Error,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    RegExp,
+    setTimeout: () => ({ cleared: false }),
+    clearTimeout: () => {},
+    document: {
+      documentElement: { dataset: {}, lang: "en", clientWidth: 600, style: { setProperty() {}, removeProperty() {} } },
+      body: makeEl("body"),
+      activeElement: null,
+      getElementById: (id) => els.get(id) ?? null,
+      querySelectorAll: () => []
+    },
+    window: {
+      parent: parentWin,
+      addEventListener: (type, fn) => {
+        if (type === "message") {
+          winListeners.push(fn);
+        }
+      }
+    }
+  };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(script, sandbox);
+
+  const deliver = (data) => {
+    for (const fn of winListeners) {
+      fn({ source: parentWin, origin: "null", data });
+    }
+  };
+
+  const sampleJobs = [
+    {
+      id: "review-1",
+      sessionId: "sess-zh",
+      workspaceRoot: "/tmp/demo",
+      workspaceName: "demo",
+      title: "Codex Review",
+      kind: "review",
+      jobClass: "review",
+      executionMode: "foreground",
+      status: "running",
+      phase: "starting",
+      summary: "Review working tree diff",
+      progressPreview: ["Turn started (turn-abc)."],
+      durationMs: 2000,
+      updatedAt: new Date().toISOString()
+    },
+    {
+      id: "adv-2",
+      sessionId: "sess-zh",
+      workspaceRoot: "/tmp/demo",
+      workspaceName: "demo",
+      title: "Codex Adversarial Review",
+      kind: "adversarial-review",
+      jobClass: "review",
+      executionMode: "foreground",
+      status: "cancelled",
+      phase: "cancelled",
+      summary: "Adversarial Review branch diff against main",
+      errorMessage: "Cancelled by user.",
+      durationMs: 5000,
+      updatedAt: new Date().toISOString()
+    },
+    {
+      id: "adv-branch-4",
+      sessionId: "sess-zh",
+      workspaceRoot: "/tmp/demo",
+      workspaceName: "demo",
+      title: "Codex Adversarial Review",
+      kind: "adversarial-review",
+      jobClass: "review",
+      executionMode: "background",
+      status: "completed",
+      phase: "done",
+      summary: "Adversarial Review branch diff against main",
+      durationMs: 6000,
+      updatedAt: new Date().toISOString()
+    },
+    {
+      id: "task-3",
+      sessionId: "sess-zh",
+      workspaceRoot: "/tmp/demo",
+      workspaceName: "demo",
+      title: "Codex Task",
+      kind: "task",
+      jobClass: "task",
+      executionMode: "background",
+      status: "running",
+      phase: "verifying",
+      summary: "Fix login timeout bug",
+      progressPreview: ["Running command: npm test"],
+      durationMs: 8000,
+      updatedAt: new Date().toISOString()
+    }
+  ];
+
+  // 1. 中文模式：校验类型徽章、标题/摘要/取消原因/进度预览汉化、verifying 阶段与自定义摘要保留。
+  deliver({
+    jsonrpc: "2.0",
+    method: "ui/notifications/tool-result",
+    params: {
+      structuredContent: {
+        surface: "tasks",
+        pluginConfig: { language: "zh" },
+        activeSessionId: "sess-zh",
+        selectedWorkspace: "/tmp/demo",
+        workspaces: [{ name: "demo", workspaceRoot: "/tmp/demo", config: {} }],
+        jobs: sampleJobs,
+        runtime: { auth: { mode: "chatgpt", loggedIn: true, label: "ChatGPT" }, quota: { supported: false } }
+      }
+    }
+  });
+  const zhHtml = els.get("main").innerHTML;
+  assert.match(zhHtml, /Codex 审查/);
+  assert.match(zhHtml, /badge kind-review">审查<\/span>/);
+  assert.match(zhHtml, /审查工作区未提交改动/);
+  assert.match(zhHtml, /回合已开始（turn-abc）/);
+  assert.match(zhHtml, /Codex 对抗审查/);
+  assert.match(zhHtml, /badge kind-review">对抗审查<\/span>/);
+  assert.match(zhHtml, /已由用户取消。/);
+  assert.match(zhHtml, /对抗审查相对 main 分支的改动/);
+  assert.match(zhHtml, /Codex 委托任务/);
+  assert.match(zhHtml, /badge kind-task">委托<\/span>/);
+  assert.match(zhHtml, /badge info">验证中<\/span>/);
+  assert.match(zhHtml, /Fix login timeout bug/);
+  assert.match(zhHtml, /执行命令：npm test/);
+
+  // 2. 英文模式：保持英文标题、英文摘要、英文类型徽章与 Verifying 阶段。
+  deliver({
+    jsonrpc: "2.0",
+    method: "ui/notifications/tool-result",
+    params: {
+      structuredContent: {
+        surface: "tasks",
+        pluginConfig: { language: "en" },
+        activeSessionId: "sess-zh",
+        selectedWorkspace: "/tmp/demo",
+        workspaces: [{ name: "demo", workspaceRoot: "/tmp/demo", config: {} }],
+        jobs: sampleJobs,
+        runtime: { auth: { mode: "chatgpt", loggedIn: true, label: "ChatGPT" }, quota: { supported: false } }
+      }
+    }
+  });
+  const enHtml = els.get("main").innerHTML;
+  assert.match(enHtml, /Codex Review/);
+  assert.match(enHtml, /badge kind-review">Review<\/span>/);
+  assert.match(enHtml, /badge kind-review">Adversarial Review<\/span>/);
+  assert.match(enHtml, /badge kind-task">Rescue<\/span>/);
+  assert.match(enHtml, /badge info">Verifying<\/span>/);
+  assert.match(enHtml, /Review working tree diff/);
+  assert.match(enHtml, /Cancelled by user\./);
+  assert.match(enHtml, /Turn started \(turn-abc\)\./);
+});

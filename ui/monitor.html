@@ -25,7 +25,9 @@
   --danger: var(--color-text-danger, #b91c1c);
   --danger-bg: var(--color-background-danger, rgba(220, 38, 38, 0.12));
   --cat-task: #2f6feb;
+  --cat-task-bg: rgba(47, 111, 235, 0.11);
   --cat-review: #8250df;
+  --cat-review-bg: rgba(130, 80, 223, 0.11);
   --cat-gate: #cf7a12;
   --bar-neutral: #475569;
   --chart-line: #334155;
@@ -51,7 +53,9 @@
   --danger: var(--color-text-danger, #f87171);
   --danger-bg: var(--color-background-danger, rgba(248, 113, 113, 0.15));
   --cat-task: #58a6ff;
+  --cat-task-bg: rgba(88, 166, 255, 0.14);
   --cat-review: #a371f7;
+  --cat-review-bg: rgba(163, 113, 247, 0.15);
   --cat-gate: #f0b429;
   --bar-neutral: #94a3b8;
   --chart-line: #cbd5e1;
@@ -68,6 +72,8 @@ body { margin: 0; padding: 0; background: var(--bg-1); color: var(--text-1); fon
 .badge.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
 .badge.danger { background: var(--danger-bg); color: var(--danger); border-color: transparent; }
 .badge.info { background: var(--accent-bg); color: var(--accent); border-color: transparent; }
+.badge.kind-task { background: var(--cat-task-bg); color: var(--cat-task); border-color: transparent; }
+.badge.kind-review { background: var(--cat-review-bg); color: var(--cat-review); border-color: transparent; }
 .quota-strip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .quota-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 8px; background: var(--bg-3); border: 1px solid var(--border-2); font-size: 11px; color: var(--text-2); }
 .quota-bar { width: 44px; height: 5px; border-radius: 99px; background: var(--border-1); overflow: hidden; }
@@ -307,7 +313,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       unauthQuotaNote: "Not logged in to Codex.", codexMissingNote: "Codex CLI is not installed. Install @openai/codex first.",
       statusDone: "Completed", statusGateBlocked: "Gate Blocked", statusGateApproved: "Gate Approved",
       statusCancelled: "Cancelled", statusFailed: "Failed", statusRunning: "Running", statusQueued: "Queued",
-      phaseStarting: "Starting", phaseInvestigating: "Investigating", phaseEditing: "Editing", phaseReviewing: "Reviewing", phaseFinalizing: "Finalizing", phaseRunning: "Running", phaseQueued: "Queued",
+      phaseStarting: "Starting", phaseInvestigating: "Investigating", phaseEditing: "Editing", phaseReviewing: "Reviewing", phaseVerifying: "Verifying", phaseFinalizing: "Finalizing", phaseRunning: "Running", phaseQueued: "Queued",
+      kindReview: "Review", kindAdversarialReview: "Adversarial Review", kindTask: "Rescue",
       modeFg: "Foreground", modeBg: "Background", modeGate: "Stop Gate",
       filterAll: "All", filterLive: "Active", filterFg: "Foreground", filterBg: "Background",
       filterGate: "Stop Gate", filterReview: "Review", filterTask: "Rescue",
@@ -403,7 +410,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       unauthQuotaNote: "未登录 Codex，无法查询订阅配额。", codexMissingNote: "Codex CLI 不可用，请先安装 @openai/codex。",
       statusDone: "已完成", statusGateBlocked: "门禁拦截", statusGateApproved: "门禁放行",
       statusCancelled: "已取消", statusFailed: "失败", statusRunning: "运行中", statusQueued: "排队中",
-      phaseStarting: "启动中", phaseInvestigating: "排查中", phaseEditing: "编辑中", phaseReviewing: "审查中", phaseFinalizing: "收尾中", phaseRunning: "运行中", phaseQueued: "排队中",
+      phaseStarting: "启动中", phaseInvestigating: "排查中", phaseEditing: "编辑中", phaseReviewing: "审查中", phaseVerifying: "验证中", phaseFinalizing: "收尾中", phaseRunning: "运行中", phaseQueued: "排队中",
+      kindReview: "审查", kindAdversarialReview: "对抗审查", kindTask: "委托",
       modeFg: "前台", modeBg: "后台", modeGate: "Stop Gate",
       filterAll: "全部", filterLive: "运行中", filterFg: "前台", filterBg: "后台",
       filterGate: "Stop Gate", filterReview: "审查", filterTask: "委托",
@@ -436,7 +444,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       apiEffortHint: "提示：若使用 API Key 或第三方 Provider 且模型不支持推理强度，建议留空。",
       saveGlobal: "保存全局默认", resetGlobal: "恢复继承 Codex",
       codexCfgTitle: "Codex CLI 当前配置（只读参考）", codexCfgSub: "来自 config/read 与 ~/.codex/config.toml",
-      codexCfgModel: "主模型（任务委派 / 默认模型）", codexCfgReviewModel: "内置审查模型", codexCfgFollowDefault: "跟随默认模型",
+      codexCfgModel: "主模型（任务委托 / 默认模型）", codexCfgReviewModel: "内置审查模型", codexCfgFollowDefault: "跟随默认模型",
       codexCfgEffort: "推理强度", codexCfgProviderSandbox: "Provider / 沙箱", codexCfgDefaultVal: "默认",
       ariaLanguage: "语言设置", ariaTimeRange: "统计时间范围", ariaCustomModel: "自定义模型 ID",
       errTimeout: "请求超时", errToolFailed: "工具调用失败", errInitFailed: "初始化失败", errCallFailed: "调用失败",
@@ -444,11 +452,11 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       kpiTrackedOf: (n, t) => `已采集 ${n}/${t} 次`, kpiCacheHit: (p) => `缓存命中 ${p}%`,
       kpiInOut: (i, o) => `输入 ${i} · 输出 ${o}`, kpiSuccessShort: (p) => `成功率 ${p}%`,
       kpiGateShort: (b, t) => `门禁拦截 ${b}/${t}`,
-      kpiCatBreakdown: (t, r, g) => `委派 ${t} · 审查 ${r} · 门禁 ${g}`,
+      kpiCatBreakdown: (t, r, g) => `委托 ${t} · 审查 ${r} · 门禁 ${g}`,
       range7d: "近 7 天", range30d: "近 30 天", range90d: "近 90 天", rangeAll: "全部",
       allWorkspaces: "全部工作区",
       catSectionTitle: "按模式对比",
-      catTask: "委派", catReview: "审查", catGate: "门禁",
+      catTask: "委托", catReview: "审查", catGate: "门禁",
       colMode: "模式", colJobsShare: "任务数（占比）", colTokShare: "总 Token（占比）", colAvgTok: "平均 Token", colAvgTime: "平均耗时", colOutcome: "成功率 / 拦截",
       colRuns: "任务数", colSuccess: "成功率", colTokens: "总 Token", colWorkspace: "工作区", colResult: "结果",
       trendTitle: "Token 消耗与任务数趋势", trendJobsAxis: "任务数（折线）", trendEmpty: "当前筛选范围内暂无任务记录。",
@@ -638,11 +646,189 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       investigating: "phaseInvestigating",
       editing: "phaseEditing",
       reviewing: "phaseReviewing",
+      verifying: "phaseVerifying",
       finalizing: "phaseFinalizing",
       running: "phaseRunning",
       queued: "phaseQueued"
     };
     return map[key] ? t(map[key]) : (phase || t("statusRunning"));
+  }
+
+  function formatJobKindLabel(job) {
+    if (!job || typeof job !== "object") {
+      return "";
+    }
+    if (job.kind === "adversarial-review") {
+      return t("kindAdversarialReview");
+    }
+    if (job.jobClass === "review" || job.kind === "review" || job.kind === "stop-gate") {
+      return t("kindReview");
+    }
+    if (job.jobClass === "task" || job.kind === "task") {
+      return t("kindTask");
+    }
+    return "";
+  }
+
+  function formatJobTitle(job) {
+    const raw = String(job?.title || "");
+    if (state.lang !== "zh" || !raw) {
+      return raw;
+    }
+    const titleMap = {
+      "Codex Review": "Codex 审查",
+      "Codex Adversarial Review": "Codex 对抗审查",
+      "Codex Task": "Codex 委托任务",
+      "Codex Resume": "Codex 续接任务",
+      "Codex Stop Review Gate": "Codex 自动审查门禁",
+      "Codex Stop Gate Review": "Codex 自动审查门禁",
+      "Codex Job": "Codex 任务"
+    };
+    return titleMap[raw] || raw;
+  }
+
+  function formatJobSummaryText(text) {
+    const raw = String(text ?? "");
+    const trimmed = raw.trim();
+    if (state.lang !== "zh" || !trimmed) {
+      return raw;
+    }
+    const exactMap = {
+      "Cancelled by user.": "已由用户取消。",
+      "Cancelled from Codex Monitor.": "已从 Codex 监控面板取消。",
+      "Review working tree diff": "审查工作区未提交改动",
+      "Adversarial Review working tree diff": "对抗审查工作区未提交改动",
+      "Running Stop Review Gate...": "正在运行自动审查门禁…",
+      "Stop-gate review of previous Antigravity turn": "对上一轮 Antigravity 改动执行自动门禁审查",
+      "Stop gate blocked turn completion.": "自动审查门禁已拦截本轮完成。",
+      "Stop gate approved changes.": "自动审查门禁已放行当前改动。",
+      "Review completed.": "审查已完成。",
+      "Adversarial Review completed.": "对抗审查已完成。",
+      "Review finished.": "审查已结束。",
+      "Adversarial Review finished.": "对抗审查已结束。",
+      "Codex Task finished.": "委托任务已完成。",
+      "Codex Resume finished.": "续接任务已完成。",
+      "Codex Task failed.": "委托任务失败。",
+      "Codex Resume failed.": "续接任务失败。",
+      "Background worker launch acknowledgement timed out and the worker never started.": "后台工作进程启动确认超时，任务未成功启动。",
+      "Background worker never started (remained queued without a worker PID).": "后台工作进程未能启动（一直处于排队状态，无有效进程 PID）。"
+    };
+    if (exactMap[trimmed]) {
+      return exactMap[trimmed];
+    }
+    let m = trimmed.match(/^(Adversarial Review|Review) branch diff against (.+)$/);
+    if (m) {
+      return `${m[1] === "Adversarial Review" ? "对抗审查" : "审查"}相对 ${m[2]} 分支的改动`;
+    }
+    m = trimmed.match(/^Worker process exited unexpectedly before completion \(PID (\d+) has been reused by another process\)\.$/);
+    if (m) {
+      return `工作进程在完成前异常退出（PID ${m[1]} 已被其他进程复用）。`;
+    }
+    m = trimmed.match(/^Background worker exited unexpectedly before starting \(PID (\d+) is no longer running\)\.$/);
+    if (m) {
+      return `后台工作进程在启动前异常退出（PID ${m[1]} 已不再运行）。`;
+    }
+    m = trimmed.match(/^Worker process exited unexpectedly before completion \(PID (\d+) is no longer running\)\.$/);
+    if (m) {
+      return `工作进程在完成前异常退出（PID ${m[1]} 已不再运行）。`;
+    }
+    return raw;
+  }
+
+  function formatProgressPreview(line) {
+    const raw = String(line ?? "");
+    const trimmed = raw.trim();
+    if (state.lang !== "zh" || !trimmed) {
+      return raw;
+    }
+    const exactMap = {
+      "Queued for background execution.": "已加入后台执行队列。",
+      "Starting Codex review thread.": "正在启动 Codex 审查会话…",
+      "Starting Codex task thread.": "正在启动 Codex 委托会话…",
+      "Turn completed.": "回合已完成。",
+      "Turn completion inferred after the main thread finished and subagent work drained.": "主线程与子代理执行完毕，正在收尾…",
+      "Reviewer finished.": "审查阶段已完成。",
+      "Host launcher acknowledgement timed out; awaiting startup or reconciliation.": "宿主启动器确认超时，等待启动或状态对账…",
+      "Cancelled by user.": "已由用户取消。",
+      "Skipped execution because job was cancelled before start.": "任务在启动前已取消，跳过执行。"
+    };
+    if (exactMap[trimmed]) {
+      return exactMap[trimmed];
+    }
+    const itemStatusZh = (st) => ({ completed: "已完成", failed: "失败", declined: "已拒绝", inProgress: "进行中" }[st] || st);
+    let m = trimmed.match(/^Starting (Codex .+)\.$/);
+    if (m) {
+      return `正在启动 ${formatJobTitle({ title: m[1] })}…`;
+    }
+    m = trimmed.match(/^Resuming thread (.+)\.$/);
+    if (m) {
+      return `正在恢复会话（${m[1]}）…`;
+    }
+    m = trimmed.match(/^Thread ready \((.+)\)\.$/);
+    if (m) {
+      return `会话已就绪（${m[1]}）`;
+    }
+    m = trimmed.match(/^Turn started \((.+)\)\.$/);
+    if (m) {
+      return `回合已开始（${m[1]}）`;
+    }
+    m = trimmed.match(/^Reviewer started: (.+)$/);
+    if (m) {
+      return `开始审查：${m[1]}`;
+    }
+    m = trimmed.match(/^Running command: (.+)$/);
+    if (m) {
+      return `执行命令：${m[1]}`;
+    }
+    m = trimmed.match(/^Command (\w+): (.+) \(exit ([^)]+)\)$/);
+    if (m) {
+      return `命令${itemStatusZh(m[1])}：${m[2]}（退出码 ${m[3]}）`;
+    }
+    m = trimmed.match(/^Applying (\d+) file change\(s\)\.$/);
+    if (m) {
+      return `正在应用 ${m[1]} 处文件修改…`;
+    }
+    m = trimmed.match(/^File changes (\w+)\.$/);
+    if (m) {
+      return `文件修改${itemStatusZh(m[1])}。`;
+    }
+    m = trimmed.match(/^Calling (.+)\.$/);
+    if (m) {
+      return `调用工具：${m[1]}`;
+    }
+    m = trimmed.match(/^Running tool: (.+)\.$/);
+    if (m) {
+      return `运行工具：${m[1]}`;
+    }
+    m = trimmed.match(/^Tool (.+) (\w+)\.$/);
+    if (m) {
+      return `工具 ${m[1]} ${itemStatusZh(m[2])}。`;
+    }
+    m = trimmed.match(/^Searching: (.+)$/);
+    if (m) {
+      return `搜索：${m[1]}`;
+    }
+    m = trimmed.match(/^Starting subagent (.+) via collaboration tool: (.+)\.$/);
+    if (m) {
+      return `通过协作工具 ${m[2]} 启动子代理：${m[1]}`;
+    }
+    m = trimmed.match(/^Starting collaboration tool: (.+)\.$/);
+    if (m) {
+      return `启动协作工具：${m[1]}`;
+    }
+    m = trimmed.match(/^Subagent (.+) (\w+)\.$/);
+    if (m) {
+      return `子代理 ${m[1]} ${itemStatusZh(m[2])}。`;
+    }
+    m = trimmed.match(/^Collaboration tool (.+) (\w+)\.$/);
+    if (m) {
+      return `协作工具 ${m[1]} ${itemStatusZh(m[2])}。`;
+    }
+    m = trimmed.match(/^Codex error: (.+)$/);
+    if (m) {
+      return `Codex 错误：${m[1]}`;
+    }
+    return raw;
   }
 
   function formatStatusLabel(status) {
@@ -974,6 +1160,15 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     return true;
   }
 
+  function kindBadge(job) {
+    const label = formatJobKindLabel(job);
+    if (!label) {
+      return "";
+    }
+    const cls = job?.jobClass === "task" || job?.kind === "task" ? "kind-task" : "kind-review";
+    return `<span class="badge ${cls}">${esc(label)}</span>`;
+  }
+
   function statusBadge(job) {
     if (job.status === "running" || job.status === "queued") { return `<span class="badge info">${esc(formatPhaseLabel(job.phase || job.status))}</span>`; }
     if (job.status === "completed") {
@@ -1139,8 +1334,8 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       <div class="card-head">
         <div class="controls">
           <button type="button" data-action="back-list">${t("back")}</button>
-          <span class="card-title">${esc(job.title)}</span>
-          <span data-detail-badges>${statusBadge(job)} ${modeBadge(job.executionMode)}</span>
+          <span class="card-title">${esc(formatJobTitle(job))}</span>
+          <span data-detail-badges>${kindBadge(job)} ${statusBadge(job)} ${modeBadge(job.executionMode)}</span>
         </div>
         <div class="controls">
           ${isLive ? `<button type="button" class="danger" data-action="cancel-job" data-job-id="${esc(job.id)}" ${isCancelling ? 'disabled aria-busy="true"' : ""}>${isCancelling ? `<span class="btn-spinner" aria-hidden="true"></span>${t("cancellingJob")}` : (state.confirmCancelId === job.id ? t("confirmCancel") : t("cancelJob"))}</button>` : ""}
@@ -1169,7 +1364,22 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       if (state.filter === "stop-gate" && j.executionMode !== "stop-gate") { return false; }
       if (state.filter === "review" && j.jobClass !== "review") { return false; }
       if (state.filter === "task" && j.jobClass !== "task") { return false; }
-      if (q && !`${j.id} ${j.title} ${j.summary} ${j.workspaceName} ${j.model || ""}`.toLowerCase().includes(q)) { return false; }
+      if (q) {
+        const haystack = [
+          j.id,
+          j.title,
+          formatJobTitle(j),
+          formatJobKindLabel(j),
+          j.summary,
+          j.errorMessage,
+          formatJobSummaryText(j.errorMessage || j.summary || ""),
+          j.workspaceName,
+          j.model || ""
+        ].join(" ").toLowerCase();
+        if (!haystack.includes(q)) {
+          return false;
+        }
+      }
       return true;
     });
     const filters = [
@@ -1181,22 +1391,24 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
       ? `<div class="empty">${t("noJobs")}</div>`
       : `<div class="job-list">${filtered.map((j) => {
           const isLive = j.status === "running" || j.status === "queued";
+          const displaySummary = formatJobSummaryText(j.errorMessage || j.summary || "");
+          const latestProgress = isLive && j.progressPreview?.length ? formatProgressPreview(j.progressPreview[j.progressPreview.length - 1]) : "";
           return `<div class="job-row ${isLive ? "live" : ""}" role="button" tabindex="0" data-open-job="${esc(j.id)}">
             <div class="job-head">
               <div class="job-title">
                 ${isLive ? `<span class="pulse"></span>` : ""}
-                <span>${esc(j.title)}</span>
-                ${statusBadge(j)} ${modeBadge(j.executionMode)}
+                <span>${esc(formatJobTitle(j))}</span>
+                ${kindBadge(j)} ${statusBadge(j)} ${modeBadge(j.executionMode)}
                 ${typeof j.findingsCount === "number" && j.findingsCount > 0 ? `<span class="badge danger">${esc(t("findingsBadge", j.findingsCount))}</span>` : ""}
               </div>
               <div class="muted">${esc(formatDuration(j.durationMs))} · ${esc(formatRelTime(j.updatedAt))}</div>
             </div>
-            <div class="job-summary">${esc(j.errorMessage || j.summary || "")}</div>
+            <div class="job-summary">${esc(displaySummary)}</div>
             <div class="job-meta">
               <span class="mono">${esc(j.id)}</span>
               <span>${esc(j.model || t("codexDefault"))}${j.reasoningEffort ? ` · ${esc(j.reasoningEffort)}` : ""}</span>
               ${j.tokenUsage?.totalTokens ? `<span>${esc(formatTokens(j.tokenUsage.totalTokens))} tok</span>` : ""}
-              ${isLive && j.progressPreview?.length ? `<span>· ${esc(j.progressPreview[j.progressPreview.length - 1])}</span>` : ""}
+              ${latestProgress ? `<span>· ${esc(latestProgress)}</span>` : ""}
             </div>
           </div>`;
         }).join("")}</div>`;
@@ -1945,7 +2157,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
     const job = d.job;
     const badgesEl = card.querySelector("[data-detail-badges]");
     if (badgesEl) {
-      const nextBadges = `${statusBadge(job)} ${modeBadge(job.executionMode)}`;
+      const nextBadges = `${kindBadge(job)} ${statusBadge(job)} ${modeBadge(job.executionMode)}`;
       if (badgesEl.innerHTML !== nextBadges) {
         badgesEl.innerHTML = nextBadges;
       }
@@ -2201,7 +2413,7 @@ th { color: var(--text-2); font-weight: 600; font-size: 11.5px; }
   function buildFixPromptFromFindings() {
     const d = state.detail;
     const picked = (d.findings || []).filter((f) => state.selectedFindings.has(f.index));
-    const lines = [t("fixHeader", d.job.title, d.job.id, picked.length), ""];
+    const lines = [t("fixHeader", formatJobTitle(d.job), d.job.id, picked.length), ""];
     for (const f of picked) {
       const loc = f.file ? `${f.file}${f.lineStart ? `:${f.lineStart}${f.lineEnd && f.lineEnd !== f.lineStart ? `-${f.lineEnd}` : ""}` : ""}` : "";
       lines.push(`- [${f.severity.toUpperCase()}] ${f.title}${loc ? ` (${loc})` : ""}`);
