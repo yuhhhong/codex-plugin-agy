@@ -13,7 +13,8 @@
  *   threadId: string,
  *   rootThreadId: string,
  *   threadIds: Set<string>,
- *   threadTurnIds: Map<string, string>,
+ *   threadTurnIds: Map<string, Set<string>>,
+ *   nestedMainTurnIds: Set<string>,
  *   threadLabels: Map<string, string>,
  *   turnId: string | null,
  *   bufferedNotifications: AppServerNotification[],
@@ -24,7 +25,7 @@
  *   completed: boolean,
  *   finalAnswerSeen: boolean,
  *   pendingCollaborations: Set<string>,
- *   activeSubagentTurns: Set<string>,
+ *   activeSubagentTurns: Map<string, Set<string>>,
  *   completionTimer: ReturnType<typeof setTimeout> | null,
  *   lastAgentMessage: string,
  *   finalAnswerMessage: string,
@@ -149,6 +150,28 @@ function extractTurnId(message) {
     return message.params.turn.id;
   }
   return null;
+}
+
+function extractRootTurnId(message) {
+  if (message?.params?.turn?.rootTurnId) {
+    return message.params.turn.rootTurnId;
+  }
+  if (message?.params?.rootTurnId) {
+    return message.params.rootTurnId;
+  }
+  return null;
+}
+
+function trackThreadTurnId(state, threadId, turnId) {
+  if (!threadId || !turnId) {
+    return;
+  }
+  let turnIds = state.threadTurnIds.get(threadId);
+  if (!turnIds) {
+    turnIds = new Set();
+    state.threadTurnIds.set(threadId, turnIds);
+  }
+  turnIds.add(turnId);
 }
 
 function collectTouchedFiles(fileChanges) {
@@ -341,6 +364,7 @@ export function createTurnCaptureState(threadId, options = {}) {
     rootThreadId: threadId,
     threadIds: new Set([threadId]),
     threadTurnIds: new Map(),
+    nestedMainTurnIds: new Set(),
     threadLabels: new Map(),
     turnId: null,
     bufferedNotifications: [],
@@ -351,7 +375,7 @@ export function createTurnCaptureState(threadId, options = {}) {
     completed: false,
     finalAnswerSeen: false,
     pendingCollaborations: new Set(),
-    activeSubagentTurns: new Set(),
+    activeSubagentTurns: new Map(),
     completionTimer: null,
     lastAgentMessage: "",
     finalAnswerMessage: "",
@@ -534,16 +558,41 @@ function belongsToTurn(state, message) {
     return true;
   }
   if (message?.method === "turn/started") {
+    if (messageThreadId === state.threadId && state.turnId) {
+      const startedTurnId = extractTurnId(message);
+      const startedRootTurnId = extractRootTurnId(message);
+      if (startedTurnId && startedTurnId !== state.turnId && startedRootTurnId && startedRootTurnId !== state.turnId) {
+        return false;
+      }
+    }
     return true;
   }
-  const trackedTurnId = state.threadTurnIds.get(messageThreadId) ?? null;
+  const trackedTurnIds = state.threadTurnIds.get(messageThreadId);
+  if (!trackedTurnIds || trackedTurnIds.size === 0) {
+    return true;
+  }
   const messageTurnId = extractTurnId(message);
-  return trackedTurnId === null || messageTurnId === null || messageTurnId === trackedTurnId;
+  const messageRootTurnId = extractRootTurnId(message);
+  if (messageTurnId === null && messageRootTurnId === null) {
+    return true;
+  }
+  return Boolean(
+    (messageTurnId && trackedTurnIds.has(messageTurnId)) ||
+      (messageRootTurnId && trackedTurnIds.has(messageRootTurnId))
+  );
 }
 
-function recordItem(state, item, lifecycle, threadId = null) {
+function recordItem(state, item, lifecycle, threadId = null, turnId = null, rootTurnId = null) {
+  const isNestedMainTurnItem = Boolean(
+    (!threadId || threadId === state.threadId) &&
+      turnId &&
+      state.turnId &&
+      turnId !== state.turnId &&
+      (state.nestedMainTurnIds.has(turnId) || rootTurnId === state.turnId)
+  );
+
   if (item.type === "collabAgentToolCall") {
-    if (!threadId || threadId === state.threadId) {
+    if ((!threadId || threadId === state.threadId) && !isNestedMainTurnItem) {
       if (lifecycle === "started" || item.status === "inProgress") {
         state.pendingCollaborations.add(item.id);
       } else if (lifecycle === "completed") {
@@ -563,7 +612,7 @@ function recordItem(state, item, lifecycle, threadId = null) {
       text: item.text ?? ""
     });
     if (item.text) {
-      if (!threadId || threadId === state.threadId) {
+      if ((!threadId || threadId === state.threadId) && !isNestedMainTurnItem) {
         state.lastAgentMessage = item.text;
         if (item.phase !== "commentary") {
           state.finalAnswerMessage = item.text;
@@ -643,37 +692,71 @@ function applyTurnNotification(state, message) {
         threadName: message.params.threadName ?? null
       });
       break;
-    case "turn/started":
-      registerThread(state, message.params.threadId);
-      state.threadTurnIds.set(message.params.threadId, message.params.turn.id);
-      if ((message.params.threadId ?? null) === state.threadId) {
-        if (message.params.turn?.id) {
-          state.turnId = message.params.turn.id;
+    case "turn/started": {
+      const notifThreadId = message.params.threadId ?? null;
+      const startedTurnId = message.params.turn?.id ?? null;
+      const startedRootTurnId = extractRootTurnId(message);
+      const isUnrelatedMainTurn = Boolean(
+        notifThreadId === state.threadId &&
+          state.turnId &&
+          startedTurnId &&
+          startedTurnId !== state.turnId &&
+          startedRootTurnId &&
+          startedRootTurnId !== state.turnId
+      );
+      if (isUnrelatedMainTurn) {
+        break;
+      }
+      registerThread(state, notifThreadId);
+      trackThreadTurnId(state, notifThreadId, startedTurnId);
+      if (!startedRootTurnId || notifThreadId !== state.threadId || !state.turnId || startedRootTurnId === state.turnId) {
+        trackThreadTurnId(state, notifThreadId, startedRootTurnId);
+      }
+      // review/start 在新版 codex-cli 下会通过内部子会话发出嵌套 turn/started（turn.id 与主 turnId 不同，rootTurnId 指向主 turnId）；
+      // 此时保留主 state.turnId，避免覆盖后丢失后续仍以主 turnId 上报的 item/* 与 turn/completed 事件。
+      const isNestedMainTurn = Boolean(
+        notifThreadId === state.threadId &&
+          state.turnId &&
+          startedTurnId &&
+          startedTurnId !== state.turnId &&
+          (!startedRootTurnId || startedRootTurnId === state.turnId)
+      );
+      if (notifThreadId === state.threadId) {
+        if (isNestedMainTurn) {
+          state.nestedMainTurnIds.add(startedTurnId);
+        } else if (!state.turnId && startedTurnId) {
+          state.turnId = startedTurnId;
         }
-      } else {
-        state.activeSubagentTurns.add(message.params.threadId);
+      } else if (notifThreadId) {
+        let activeTurns = state.activeSubagentTurns.get(notifThreadId);
+        if (!activeTurns) {
+          activeTurns = new Set();
+          state.activeSubagentTurns.set(notifThreadId, activeTurns);
+        }
+        activeTurns.add(startedTurnId ?? "__default__");
       }
       emitProgress(
         state.onProgress,
-        `Turn started (${message.params.turn.id}).`,
+        `Turn started (${startedTurnId}).`,
         "starting",
-        (message.params.threadId ?? null) === state.threadId
+        notifThreadId === state.threadId
           ? {
-              threadId: message.params.threadId ?? null,
-              turnId: message.params.turn.id ?? null
+              threadId: notifThreadId,
+              turnId: isNestedMainTurn ? state.turnId : startedTurnId
             }
           : {}
       );
       break;
+    }
     case "item/started":
-      recordItem(state, message.params.item, "started", message.params.threadId ?? null);
+      recordItem(state, message.params.item, "started", message.params.threadId ?? null, extractTurnId(message), extractRootTurnId(message));
       {
         const update = describeStartedItem(state, message.params.item);
         emitProgress(state.onProgress, update?.message, update?.phase ?? null);
       }
       break;
     case "item/completed":
-      recordItem(state, message.params.item, "completed", message.params.threadId ?? null);
+      recordItem(state, message.params.item, "completed", message.params.threadId ?? null, extractTurnId(message), extractRootTurnId(message));
       {
         const update = describeCompletedItem(state, message.params.item);
         emitProgress(state.onProgress, update?.message, update?.phase ?? null);
@@ -686,10 +769,34 @@ function applyTurnNotification(state, message) {
     case "thread/tokenUsage/updated":
       recordTurnTokenUsage(state, message.params?.tokenUsage ?? message.params?.usage ?? message.params, extractThreadId(message) ?? state.threadId);
       break;
-    case "turn/completed":
-      if ((message.params.threadId ?? null) !== state.threadId) {
-        state.activeSubagentTurns.delete(message.params.threadId);
+    case "turn/completed": {
+      const completedThreadId = message.params.threadId ?? null;
+      const completedTurnId = message.params?.turn?.id ?? null;
+      if (completedThreadId !== state.threadId) {
+        if (completedThreadId) {
+          const activeTurns = state.activeSubagentTurns.get(completedThreadId);
+          if (activeTurns) {
+            if (completedTurnId) {
+              activeTurns.delete(completedTurnId);
+            } else {
+              activeTurns.clear();
+            }
+            if (activeTurns.size === 0) {
+              state.activeSubagentTurns.delete(completedThreadId);
+            }
+          }
+        }
         scheduleInferredCompletion(state);
+        break;
+      }
+      const completedRootTurnId = extractRootTurnId(message);
+      const isNestedTurnCompletion = Boolean(
+        state.turnId &&
+          completedTurnId &&
+          completedTurnId !== state.turnId &&
+          (state.nestedMainTurnIds.has(completedTurnId) || completedRootTurnId === state.turnId)
+      );
+      if (isNestedTurnCompletion) {
         break;
       }
       recordTurnTokenUsage(state, message.params?.turn?.usage ?? message.params?.tokenUsage, extractThreadId(message) ?? state.threadId);
@@ -700,12 +807,13 @@ function applyTurnNotification(state, message) {
       );
       completeTurn(state, message.params.turn);
       break;
+    }
     default:
       break;
   }
 }
 
-async function captureTurn(client, threadId, startRequest, options = {}) {
+export async function captureTurn(client, threadId, startRequest, options = {}) {
   const state = createTurnCaptureState(threadId, options);
   const previousHandler = client.notificationHandler;
 
@@ -735,7 +843,10 @@ async function captureTurn(client, threadId, startRequest, options = {}) {
     options.onResponse?.(response, state);
     state.turnId = response.turn?.id ?? null;
     if (state.turnId) {
-      state.threadTurnIds.set(state.threadId, state.turnId);
+      trackThreadTurnId(state, state.threadId, state.turnId);
+      if (state.rootThreadId !== state.threadId) {
+        trackThreadTurnId(state, state.rootThreadId, state.turnId);
+      }
       state.onProgress?.({
         message: "",
         phase: null,

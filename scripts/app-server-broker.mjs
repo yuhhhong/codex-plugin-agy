@@ -5,6 +5,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 import { parseArgs } from "./lib/args.mjs";
 import { BROKER_BUSY_RPC_CODE, CodexAppServerClient } from "./lib/app-server.mjs";
@@ -28,7 +29,17 @@ function safeUnlink(filePath) {
   }
 }
 
-function buildStreamThreadIds(method, params, result) {
+function extractTurnId(message) {
+  if (message?.params?.turnId) {
+    return message.params.turnId;
+  }
+  if (message?.params?.turn?.id) {
+    return message.params.turn.id;
+  }
+  return null;
+}
+
+export function buildStreamThreadIds(method, params, result) {
   const threadIds = new Set();
   if (params?.threadId) {
     threadIds.add(params.threadId);
@@ -37,6 +48,92 @@ function buildStreamThreadIds(method, params, result) {
     threadIds.add(result.reviewThreadId);
   }
   return threadIds;
+}
+
+export function createBrokerStreamTracker() {
+  let activeRequestSocket = null;
+  let activeBusinessRequest = false;
+  let activeStreamSocket = null;
+  let activeStreamThreadIds = null;
+  let activeStreamTurnId = null;
+
+  function resetStream() {
+    activeStreamSocket = null;
+    activeStreamThreadIds = null;
+    activeStreamTurnId = null;
+  }
+
+  return {
+    get activeRequestSocket() {
+      return activeRequestSocket;
+    },
+    get activeStreamSocket() {
+      return activeStreamSocket;
+    },
+    beginRequest(socket, countsAsActivity) {
+      activeRequestSocket = socket;
+      activeBusinessRequest = countsAsActivity;
+    },
+    beginStream(socket, method, params, result) {
+      activeStreamSocket = socket;
+      activeStreamThreadIds = buildStreamThreadIds(method, params, result);
+      activeStreamTurnId = result?.turn?.id ?? null;
+    },
+    endRequest(socket) {
+      if (activeRequestSocket === socket) {
+        activeRequestSocket = null;
+        activeBusinessRequest = false;
+      }
+    },
+    clearNonStreamingError(socket) {
+      if (activeStreamSocket === socket) {
+        resetStream();
+      }
+    },
+    clearSocketOwnership(socket) {
+      let hadBusinessActivity = false;
+      if (activeRequestSocket === socket) {
+        hadBusinessActivity = hadBusinessActivity || activeBusinessRequest;
+        activeRequestSocket = null;
+        activeBusinessRequest = false;
+      }
+      if (activeStreamSocket === socket) {
+        hadBusinessActivity = true;
+        resetStream();
+      }
+      return hadBusinessActivity;
+    },
+    routeNotification(message, deliver) {
+      const target = activeRequestSocket ?? activeStreamSocket;
+      if (!target) {
+        return { delivered: false, streamCompleted: false };
+      }
+      deliver(target, message);
+      if (message.method === "turn/started" && activeStreamSocket === target && !activeStreamTurnId) {
+        const threadId = message.params?.threadId ?? null;
+        if (!threadId || !activeStreamThreadIds || activeStreamThreadIds.has(threadId)) {
+          activeStreamTurnId = extractTurnId(message);
+        }
+      }
+      if (message.method === "turn/completed" && activeStreamSocket === target) {
+        const threadId = message.params?.threadId ?? null;
+        if (!threadId || !activeStreamThreadIds || activeStreamThreadIds.has(threadId)) {
+          const completedTurnId = extractTurnId(message);
+          // 已知主 turnId 时，仅当匹配主 turnId 的完成通知才释放流；忽略子 turn 或其他无关 turn 的完成事件。
+          const matchesMainTurn = !activeStreamTurnId || !completedTurnId || completedTurnId === activeStreamTurnId;
+          if (matchesMainTurn) {
+            resetStream();
+            if (activeRequestSocket === target) {
+              activeRequestSocket = null;
+              activeBusinessRequest = false;
+            }
+            return { delivered: true, streamCompleted: true };
+          }
+        }
+      }
+      return { delivered: true, streamCompleted: false };
+    }
+  };
 }
 
 function buildJsonRpcError(code, message, data) {
@@ -84,10 +181,7 @@ async function main() {
   writePidFile(pidFile);
 
   const appClient = await CodexAppServerClient.connect(cwd, { disableBroker: true });
-  let activeRequestSocket = null;
-  let activeBusinessRequest = false;
-  let activeStreamSocket = null;
-  let activeStreamThreadIds = null;
+  const streamTracker = createBrokerStreamTracker();
   let shuttingDown = false;
   let idleTimer = null;
   let lastActivityAt = Date.now();
@@ -105,13 +199,13 @@ async function main() {
     if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0 || shuttingDown) {
       return;
     }
-    if (activeRequestSocket || activeStreamSocket) {
+    if (streamTracker.activeRequestSocket || streamTracker.activeStreamSocket) {
       return;
     }
     const baseRemaining = Math.max(0, idleTimeoutMs - (Date.now() - lastActivityAt));
     const delayMs = baseRemaining === 0 && sockets.size > 0 ? Math.min(ACTIVE_SOCKET_IDLE_GRACE_MS, idleTimeoutMs) : baseRemaining;
     idleTimer = setTimeout(async () => {
-      if (activeRequestSocket || activeStreamSocket || shuttingDown) {
+      if (streamTracker.activeRequestSocket || streamTracker.activeStreamSocket || shuttingDown) {
         return;
       }
       if (Date.now() - lastActivityAt < idleTimeoutMs) {
@@ -124,39 +218,11 @@ async function main() {
     idleTimer.unref?.();
   }
 
-  function clearSocketOwnership(socket) {
-    let hadBusinessActivity = false;
-    if (activeRequestSocket === socket) {
-      hadBusinessActivity = hadBusinessActivity || activeBusinessRequest;
-      activeRequestSocket = null;
-      activeBusinessRequest = false;
-    }
-    if (activeStreamSocket === socket) {
-      hadBusinessActivity = true;
-      activeStreamSocket = null;
-      activeStreamThreadIds = null;
-    }
-    return hadBusinessActivity;
-  }
-
   function routeNotification(message) {
-    const target = activeRequestSocket ?? activeStreamSocket;
-    if (!target) {
-      return;
-    }
-    send(target, message);
-    if (message.method === "turn/completed" && activeStreamSocket === target) {
-      const threadId = message.params?.threadId ?? null;
-      if (!threadId || !activeStreamThreadIds || activeStreamThreadIds.has(threadId)) {
-        activeStreamSocket = null;
-        activeStreamThreadIds = null;
-        if (activeRequestSocket === target) {
-          activeRequestSocket = null;
-          activeBusinessRequest = false;
-        }
-        lastActivityAt = Date.now();
-        scheduleIdleShutdown(server);
-      }
+    const outcome = streamTracker.routeNotification(message, send);
+    if (outcome.streamCompleted) {
+      lastActivityAt = Date.now();
+      scheduleIdleShutdown(server);
     }
   }
 
@@ -231,10 +297,14 @@ async function main() {
       }
 
       const allowInterruptDuringActiveStream =
-        isInterruptRequest(message) && activeStreamSocket && activeStreamSocket !== socket && !activeRequestSocket;
+        isInterruptRequest(message) &&
+        streamTracker.activeStreamSocket &&
+        streamTracker.activeStreamSocket !== socket &&
+        !streamTracker.activeRequestSocket;
 
       if (
-        ((activeRequestSocket && activeRequestSocket !== socket) || (activeStreamSocket && activeStreamSocket !== socket)) &&
+        ((streamTracker.activeRequestSocket && streamTracker.activeRequestSocket !== socket) ||
+          (streamTracker.activeStreamSocket && streamTracker.activeStreamSocket !== socket)) &&
         !allowInterruptDuringActiveStream
       ) {
         send(socket, {
@@ -260,8 +330,7 @@ async function main() {
 
       const isStreaming = STREAMING_METHODS.has(message.method);
       const countsAsActivity = !IDLE_EXEMPT_METHODS.has(message.method);
-      activeRequestSocket = socket;
-      activeBusinessRequest = countsAsActivity;
+      streamTracker.beginRequest(socket, countsAsActivity);
       if (countsAsActivity) {
         lastActivityAt = Date.now();
       }
@@ -271,26 +340,22 @@ async function main() {
         const result = await appClient.request(message.method, message.params ?? {});
         send(socket, { id: message.id, result });
         if (isStreaming) {
-          activeStreamSocket = socket;
-          activeStreamThreadIds = buildStreamThreadIds(message.method, message.params ?? {}, result);
+          streamTracker.beginStream(socket, message.method, message.params ?? {}, result);
         }
       } catch (error) {
         send(socket, {
           id: message.id,
           error: buildJsonRpcError(error.rpcCode ?? -32000, error.message)
         });
-        if (activeStreamSocket === socket && !isStreaming) {
-          activeStreamSocket = null;
+        if (!isStreaming) {
+          streamTracker.clearNonStreamingError(socket);
         }
       } finally {
-        if (activeRequestSocket === socket) {
-          activeRequestSocket = null;
-          activeBusinessRequest = false;
-        }
+        streamTracker.endRequest(socket);
         if (countsAsActivity) {
           lastActivityAt = Date.now();
         }
-        if (!activeStreamSocket) {
+        if (!streamTracker.activeStreamSocket) {
           scheduleIdleShutdown(server);
         }
       }
@@ -309,7 +374,7 @@ async function main() {
 
     function handleSocketDisconnect() {
       sockets.delete(socket);
-      if (clearSocketOwnership(socket)) {
+      if (streamTracker.clearSocketOwnership(socket)) {
         lastActivityAt = Date.now();
       }
       scheduleIdleShutdown(server);
@@ -334,7 +399,17 @@ async function main() {
   });
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
-});
+function resolveEntryPath(targetPath) {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+if (process.argv[1] && resolveEntryPath(process.argv[1]) === resolveEntryPath(fileURLToPath(import.meta.url))) {
+  main().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  });
+}

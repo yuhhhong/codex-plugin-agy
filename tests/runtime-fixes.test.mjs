@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import { evaluateStopReviewGateHook } from "../scripts/stop-review-gate-hook.mjs";
 import { inspectCurrentTurnTranscript, isExplicitWriteShellCommand } from "../scripts/lib/stop-gate.mjs";
+import { createBrokerStreamTracker } from "../scripts/app-server-broker.mjs";
+import { captureTurn } from "../scripts/lib/codex.mjs";
 import { resolveReviewTarget } from "../scripts/lib/git.mjs";
 import { buildSingleJobSnapshot, resolveCancelableJob, resolveResultJob } from "../scripts/lib/job-control.mjs";
 import { runCommand, runCommandChecked } from "../scripts/lib/process.mjs";
@@ -439,4 +441,383 @@ test("Stop hook preserves first repo block when second repo throws and tracks gi
     fs.rmSync(dualTranscript.dir, { recursive: true, force: true });
     fs.rmSync(gitCTranscript.dir, { recursive: true, force: true });
   }
+});
+
+test("review/start nested turn/started does not overwrite root turnId or drop subsequent events", async () => {
+  let handler = null;
+  const mockClient = {
+    notificationHandler: null,
+    setNotificationHandler(fn) {
+      handler = fn;
+      this.notificationHandler = fn;
+    }
+  };
+
+  const progressUpdates = [];
+  const mainThreadId = "thread-review-1";
+  const rootTurnId = "turn-root-A";
+  const nestedTurnId = "turn-nested-B";
+
+  const capturePromise = captureTurn(
+    mockClient,
+    mainThreadId,
+    async () => ({
+      reviewThreadId: mainThreadId,
+      turn: { id: rootTurnId, rootTurnId: null, status: "inProgress" }
+    }),
+    {
+      onProgress(update) {
+        progressUpdates.push(update);
+      },
+      onResponse(response, state) {
+        if (response.reviewThreadId) {
+          state.threadIds.add(response.reviewThreadId);
+        }
+      }
+    }
+  );
+
+  // 等待 startRequest resolve 并完成 handler 绑定
+  await new Promise((resolve) => setImmediate(resolve));
+
+  handler({
+    method: "item/started",
+    params: { threadId: mainThreadId, turnId: rootTurnId, item: { type: "enteredReviewMode", id: "item-1", review: "current changes" } }
+  });
+  handler({
+    method: "turn/started",
+    params: { threadId: mainThreadId, turn: { id: nestedTurnId, rootTurnId, status: "inProgress" } }
+  });
+  // 不相关的 turn 事件仍应被过滤
+  handler({
+    method: "item/completed",
+    params: { threadId: mainThreadId, turnId: "turn-unrelated", item: { type: "commandExecution", id: "cmd-ignore", command: "echo ignore", status: "completed", exitCode: 0 } }
+  });
+  // 后续挂在主 turnId 下的命令与审核结果必须被保留
+  handler({
+    method: "item/completed",
+    params: { threadId: mainThreadId, turnId: rootTurnId, item: { type: "commandExecution", id: "cmd-1", command: "git diff", status: "completed", exitCode: 0 } }
+  });
+  // 若嵌套子 turn 提前发出 turn/completed，不应截断主 turn
+  handler({
+    method: "turn/completed",
+    params: { threadId: mainThreadId, turn: { id: nestedTurnId, rootTurnId, status: "completed" } }
+  });
+  handler({
+    method: "item/completed",
+    params: { threadId: mainThreadId, turnId: rootTurnId, item: { type: "exitedReviewMode", id: "item-2", review: "Review findings body" } }
+  });
+  handler({
+    method: "turn/completed",
+    params: { threadId: mainThreadId, turn: { id: rootTurnId, rootTurnId, status: "completed" } }
+  });
+
+  const turnState = await capturePromise;
+  assert.equal(turnState.turnId, rootTurnId);
+  assert.equal(turnState.finalTurn?.id, rootTurnId);
+  assert.equal(turnState.finalTurn?.status, "completed");
+  assert.equal(turnState.reviewText, "Review findings body");
+  assert.equal(turnState.commandExecutions.length, 1);
+  assert.equal(turnState.commandExecutions[0].id, "cmd-1");
+
+  const reportedTurnIds = progressUpdates.filter((u) => typeof u === "object" && u?.turnId).map((u) => u.turnId);
+  assert.ok(reportedTurnIds.length > 0);
+  assert.equal(reportedTurnIds.every((id) => id === rootTurnId), true);
+});
+
+test("broker stream routing and captureTurn survive nested final_answer and rootTurnId-less nested turn/completed", async () => {
+  const tracker = createBrokerStreamTracker();
+  const fakeSocket = { id: "sock-1" };
+  let clientHandler = null;
+  const mockClient = {
+    notificationHandler: null,
+    setNotificationHandler(fn) {
+      clientHandler = fn;
+      this.notificationHandler = fn;
+    }
+  };
+
+  const mainThreadId = "thread-broker-review";
+  const rootTurnId = "turn-main-A";
+  const nestedTurnId = "turn-child-B";
+  const deliver = (_socket, message) => {
+    if (clientHandler) {
+      clientHandler(message);
+    }
+  };
+
+  const capturePromise = captureTurn(
+    mockClient,
+    mainThreadId,
+    async () => {
+      tracker.beginRequest(fakeSocket, true);
+      const response = {
+        reviewThreadId: mainThreadId,
+        turn: { id: rootTurnId, rootTurnId: null, status: "inProgress" }
+      };
+      tracker.beginStream(fakeSocket, "review/start", { threadId: mainThreadId }, response);
+      tracker.endRequest(fakeSocket);
+      return response;
+    },
+    {
+      onResponse(response, state) {
+        if (response.reviewThreadId) {
+          state.threadIds.add(response.reviewThreadId);
+        }
+      }
+    }
+  );
+
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // 嵌套子 turn 启动，随后发出 final_answer 和不带 rootTurnId 的 turn/completed
+  const startedRes = tracker.routeNotification(
+    { method: "turn/started", params: { threadId: mainThreadId, turn: { id: nestedTurnId, rootTurnId, status: "inProgress" } } },
+    deliver
+  );
+  assert.equal(startedRes.streamCompleted, false);
+
+  tracker.routeNotification(
+    {
+      method: "item/completed",
+      params: {
+        threadId: mainThreadId,
+        turnId: nestedTurnId,
+        item: { type: "agentMessage", id: "msg-nested", phase: "final_answer", text: "nested final draft" }
+      }
+    },
+    deliver
+  );
+
+  const nestedCompletedRes = tracker.routeNotification(
+    { method: "turn/completed", params: { threadId: mainThreadId, turn: { id: nestedTurnId, status: "completed" } } },
+    deliver
+  );
+  assert.equal(nestedCompletedRes.streamCompleted, false);
+  assert.equal(tracker.activeStreamSocket, fakeSocket);
+
+  // 等待超过 scheduleInferredCompletion 的 250ms 窗口，确认主 turn 未被误判提前结束
+  let settledEarly = false;
+  capturePromise.then(() => {
+    settledEarly = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  assert.equal(settledEarly, false);
+
+  // 主 turn 后续输出 review 结果并完成，broker 此时应转发并释放流
+  tracker.routeNotification(
+    {
+      method: "item/completed",
+      params: { threadId: mainThreadId, turnId: rootTurnId, item: { type: "exitedReviewMode", id: "item-exit", review: "Main review result" } }
+    },
+    deliver
+  );
+  const mainCompletedRes = tracker.routeNotification(
+    { method: "turn/completed", params: { threadId: mainThreadId, turn: { id: rootTurnId, rootTurnId, status: "completed" } } },
+    deliver
+  );
+  assert.equal(mainCompletedRes.streamCompleted, true);
+  assert.equal(tracker.activeStreamSocket, null);
+
+  const turnState = await capturePromise;
+  assert.equal(turnState.turnId, rootTurnId);
+  assert.equal(turnState.finalTurn?.id, rootTurnId);
+  assert.equal(turnState.reviewText, "Main review result");
+  assert.equal(turnState.finalAnswerMessage, "");
+});
+
+test("unstarted nested rootTurnId events and foreign-root turn notifications do not prematurely finish or break broker stream", async () => {
+  const tracker = createBrokerStreamTracker();
+  const fakeSocket = { id: "sock-2" };
+  let clientHandler = null;
+  const mockClient = {
+    notificationHandler: null,
+    setNotificationHandler(fn) {
+      clientHandler = fn;
+      this.notificationHandler = fn;
+    }
+  };
+
+  const mainThreadId = "thread-edge-review";
+  const rootTurnId = "turn-main-root";
+  const deliver = (_socket, message) => {
+    if (clientHandler) {
+      clientHandler(message);
+    }
+  };
+
+  const capturePromise = captureTurn(
+    mockClient,
+    mainThreadId,
+    async () => {
+      tracker.beginRequest(fakeSocket, true);
+      const response = {
+        reviewThreadId: mainThreadId,
+        turn: { id: rootTurnId, rootTurnId: null, status: "inProgress" }
+      };
+      tracker.beginStream(fakeSocket, "review/start", { threadId: mainThreadId }, response);
+      tracker.endRequest(fakeSocket);
+      return response;
+    },
+    {
+      onResponse(response, state) {
+        if (response.reviewThreadId) {
+          state.threadIds.add(response.reviewThreadId);
+        }
+      }
+    }
+  );
+
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // 1. 未收到 turn/started 的嵌套 item/completed（携带 params.rootTurnId）发出 final_answer，不得触发推断完成
+  tracker.routeNotification(
+    {
+      method: "item/completed",
+      params: {
+        threadId: mainThreadId,
+        turnId: "turn-unstarted-child",
+        rootTurnId,
+        item: { type: "agentMessage", id: "msg-unstarted", phase: "final_answer", text: "unstarted nested answer" }
+      }
+    },
+    deliver
+  );
+
+  // 2. 未收到 turn/started 的嵌套 turn/completed，无论根 ID 位于 params.rootTurnId 还是完全缺失，broker 与客户端都应忽略
+  const unstartedCompleted = tracker.routeNotification(
+    {
+      method: "turn/completed",
+      params: {
+        threadId: mainThreadId,
+        rootTurnId,
+        turn: { id: "turn-unstarted-child", status: "completed" }
+      }
+    },
+    deliver
+  );
+  assert.equal(unstartedCompleted.streamCompleted, false);
+  assert.equal(tracker.activeStreamSocket, fakeSocket);
+
+  const unstartedNoRootCompleted = tracker.routeNotification(
+    {
+      method: "turn/completed",
+      params: {
+        threadId: mainThreadId,
+        turn: { id: "turn-unstarted-no-root", status: "completed" }
+      }
+    },
+    deliver
+  );
+  assert.equal(unstartedNoRootCompleted.streamCompleted, false);
+  assert.equal(tracker.activeStreamSocket, fakeSocket);
+
+  // 3. 明确指向其他根任务的 turn/started 及其后续完成通知，不得污染跟踪集合或结束当前主 turn
+  tracker.routeNotification(
+    {
+      method: "turn/started",
+      params: {
+        threadId: mainThreadId,
+        turn: { id: "turn-other-child", rootTurnId: "turn-other-root", status: "inProgress" }
+      }
+    },
+    deliver
+  );
+  const foreignCompleted = tracker.routeNotification(
+    {
+      method: "turn/completed",
+      params: {
+        threadId: mainThreadId,
+        turn: { id: "turn-other-root", rootTurnId: "turn-other-root", status: "completed" }
+      }
+    },
+    deliver
+  );
+  assert.equal(foreignCompleted.streamCompleted, false);
+  assert.equal(tracker.activeStreamSocket, fakeSocket);
+
+  let settledEarly = false;
+  capturePromise.then(() => {
+    settledEarly = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  assert.equal(settledEarly, false);
+
+  // 主 turn 正常输出 reviewText 并结束
+  tracker.routeNotification(
+    {
+      method: "item/completed",
+      params: {
+        threadId: mainThreadId,
+        turnId: rootTurnId,
+        item: { type: "exitedReviewMode", id: "exit-main", review: "Final verified review" }
+      }
+    },
+    deliver
+  );
+  const mainCompleted = tracker.routeNotification(
+    {
+      method: "turn/completed",
+      params: {
+        threadId: mainThreadId,
+        turn: { id: rootTurnId, rootTurnId, status: "completed" }
+      }
+    },
+    deliver
+  );
+  assert.equal(mainCompleted.streamCompleted, true);
+  assert.equal(tracker.activeStreamSocket, null);
+
+  const turnState = await capturePromise;
+  assert.equal(turnState.turnId, rootTurnId);
+  assert.equal(turnState.finalTurn?.id, rootTurnId);
+  assert.equal(turnState.reviewText, "Final verified review");
+  assert.equal(turnState.finalAnswerMessage, "");
+});
+
+test("subagent active turn tracking requires all active subagent turns to complete before inferred completion", async () => {
+  let handler = null;
+  const mockClient = {
+    notificationHandler: null,
+    setNotificationHandler(fn) {
+      handler = fn;
+      this.notificationHandler = fn;
+    }
+  };
+
+  const mainThreadId = "thread-main-sub";
+  const mainTurnId = "turn-main-1";
+  const subThreadId = "thread-sub-1";
+
+  const capturePromise = captureTurn(mockClient, mainThreadId, async () => ({
+    turn: { id: mainTurnId, status: "inProgress" }
+  }));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  handler({ method: "thread/started", params: { thread: { id: subThreadId, name: "worker" } } });
+  handler({ method: "turn/started", params: { threadId: subThreadId, turn: { id: "sub-turn-A", status: "inProgress" } } });
+  handler({ method: "turn/started", params: { threadId: subThreadId, turn: { id: "sub-turn-B", status: "inProgress" } } });
+  handler({
+    method: "item/completed",
+    params: {
+      threadId: mainThreadId,
+      turnId: mainTurnId,
+      item: { type: "agentMessage", id: "msg-main", phase: "final_answer", text: "Done." }
+    }
+  });
+  // sub-turn-A 结束但 sub-turn-B 仍活跃，不应触发 250ms 推断完成
+  handler({ method: "turn/completed", params: { threadId: subThreadId, turn: { id: "sub-turn-A", status: "completed" } } });
+
+  let settled = false;
+  capturePromise.then(() => {
+    settled = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  assert.equal(settled, false);
+
+  // sub-turn-B 结束后，推断完成正常触发
+  handler({ method: "turn/completed", params: { threadId: subThreadId, turn: { id: "sub-turn-B", status: "completed" } } });
+  const turnState = await capturePromise;
+  assert.equal(turnState.finalAnswerMessage, "Done.");
+  assert.equal(turnState.finalTurn?.status, "completed");
 });
