@@ -2,6 +2,26 @@
 
 本文件记录 `codex-plugin-agy` 的重要版本变更。推送 `vX.Y.Z` Tag 后，GitHub Actions 会自动校验版本号一致性并提取对应版本章节发布为 GitHub Release。
 
+## [2.1.0] - 2026-12-25
+
+### 简体中文
+
+#### 新增
+- 监控面板（`ui/monitor.html`）新增任务类型徽章（审查 / 对抗审查 / 委托）与「验证中（`verifying`）」执行阶段展示，并补充任务标题、默认摘要、取消原因与进度日志预览的简体中文文案本地化（保留用户自定义提示词与摘要原文）。
+
+#### 修复
+- 修复在 `codex-cli 0.180.0` 下执行标准 `review`（`review/start` 专用通路）时，内部子会话发出的嵌套 `turn/started` 通知覆盖主 `turnId`，导致后续所有 `item/*` 进度事件与 `turn/completed` 结束信号被过滤丢弃、任务永久挂起的问题（`scripts/lib/codex.mjs`）。
+- 同步加固客户端与共享 Broker（`scripts/app-server-broker.mjs`）对嵌套 turn 及子代理多 turn 的生命周期管理：按主 `turnId` 精确控制流释放、隔离嵌套子 turn 的 `final_answer` 避免误触发 250ms 推断提前完成、过滤指向其他根任务的干扰通知，并按子代理 turn 粒度跟踪活跃状态；补充 4 项回归单元测试（`tests/runtime-fixes.test.mjs`）。
+
+### English
+
+#### Added
+- Added task-kind badges (`Review`, `Adversarial Review`, `Rescue`), a `Verifying` phase indicator, and Simplified Chinese localization for system task titles, default summaries, cancellation reasons, and live progress previews in the monitor UI (`ui/monitor.html`), while preserving custom user prompts and summaries verbatim.
+
+#### Fixed
+- Fixed standard `review` (`review/start`) runs hanging indefinitely under `codex-cli 0.180.0`, where a nested `turn/started` notification from the internal reviewer session overwrote the tracked main `turnId` and caused all subsequent `item/*` progress events and the final `turn/completed` notification to be silently dropped (`scripts/lib/codex.mjs`).
+- Hardened nested-turn and multi-turn lifecycle handling across both the client and shared broker (`scripts/app-server-broker.mjs`): release broker streams only when the main `turnId` completes, prevent nested `final_answer` items from triggering premature 250ms inferred completion, ignore foreign-root `turn/started` notifications, and track active subagent turns per turn ID, backed by 4 new regression tests (`tests/runtime-fixes.test.mjs`).
+
 ## [2.0.0] - 2026-12-20
 
 ### 简体中文
